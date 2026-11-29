@@ -26,6 +26,12 @@ class AppPreferences(private val context: Context) {
             ?: CoordFormat.DECIMAL.name
         val resStr = prefs.getString("resolution_preset", ResolutionPreset.MAX.name)
             ?: ResolutionPreset.MAX.name
+        val tempUnitStr = prefs.getString("premium_temp_unit", TemperatureUnit.CELSIUS.name)
+            ?: TemperatureUnit.CELSIUS.name
+        val altUnitStr = prefs.getString("premium_alt_unit", AltitudeUnit.METRES.name)
+            ?: AltitudeUnit.METRES.name
+        val premiumMsg = prefs.getString("premium_bottom_msg", WatermarkConfig.DEFAULT_PREMIUM_BOTTOM_MESSAGE)
+            ?: WatermarkConfig.DEFAULT_PREMIUM_BOTTOM_MESSAGE
 
         return WatermarkConfig(
             organizationName = prefs.getString("org_name", "SHAMAIL PERA")?.ifBlank { "SHAMAIL PERA" }
@@ -56,7 +62,17 @@ class AppPreferences(private val context: Context) {
             defaultFlashMode = prefs.getInt("default_flash_mode", 0).coerceIn(0, 2),
             defaultLensFacing = prefs.getInt("default_lens_facing", 1).coerceIn(0, 1),
             autoLocationEnabled = prefs.getBoolean("auto_location_enabled", true),
-            openEditorAfterCapture = prefs.getBoolean("open_editor_after_capture", true)
+            openEditorAfterCapture = prefs.getBoolean("open_editor_after_capture", true),
+            premiumBottomMessageEnabled = prefs.getBoolean("premium_bottom_msg_enabled", true),
+            premiumBottomMessage = premiumMsg,
+            premiumShowWeather = prefs.getBoolean("premium_show_weather", true),
+            premiumShowHumidity = prefs.getBoolean("premium_show_humidity", true),
+            premiumShowWindSpeed = prefs.getBoolean("premium_show_wind", true),
+            premiumShowAltitude = prefs.getBoolean("premium_show_altitude", true),
+            premiumTemperatureUnit = runCatching { TemperatureUnit.valueOf(tempUnitStr) }
+                .getOrDefault(TemperatureUnit.CELSIUS),
+            premiumAltitudeUnit = runCatching { AltitudeUnit.valueOf(altUnitStr) }
+                .getOrDefault(AltitudeUnit.METRES)
         )
     }
 
@@ -90,6 +106,14 @@ class AppPreferences(private val context: Context) {
             .putInt("default_lens_facing", config.defaultLensFacing)
             .putBoolean("auto_location_enabled", config.autoLocationEnabled)
             .putBoolean("open_editor_after_capture", config.openEditorAfterCapture)
+            .putBoolean("premium_bottom_msg_enabled", config.premiumBottomMessageEnabled)
+            .putString("premium_bottom_msg", config.premiumBottomMessage)
+            .putBoolean("premium_show_weather", config.premiumShowWeather)
+            .putBoolean("premium_show_humidity", config.premiumShowHumidity)
+            .putBoolean("premium_show_wind", config.premiumShowWindSpeed)
+            .putBoolean("premium_show_altitude", config.premiumShowAltitude)
+            .putString("premium_temp_unit", config.premiumTemperatureUnit.name)
+            .putString("premium_alt_unit", config.premiumAltitudeUnit.name)
             .apply()
     }
 

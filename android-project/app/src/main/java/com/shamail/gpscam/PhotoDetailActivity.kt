@@ -20,7 +20,9 @@ import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.LocationSource
 import com.shamail.gpscam.data.SavedLocationDatabase
 import com.shamail.gpscam.data.TimestampMode
+import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkStyle
+import com.shamail.gpscam.data.WeatherSnapshot
 import com.shamail.gpscam.databinding.ActivityPhotoDetailBinding
 import com.shamail.gpscam.location.LocationInputResolver
 import com.shamail.gpscam.metadata.PhotoMetadataEngine
@@ -30,6 +32,7 @@ import com.shamail.gpscam.storage.PhotoStorageManager
 import com.shamail.gpscam.ui.SequentialDateTimePicker
 import com.shamail.gpscam.watermark.SatelliteMapThumbnailProvider
 import com.shamail.gpscam.watermark.WatermarkRenderer
+import com.shamail.gpscam.weather.OpenMeteoWeatherProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -57,6 +60,7 @@ class PhotoDetailActivity : AppCompatActivity() {
     private var videoThumbBitmap: Bitmap? = null
     private var pendingEditedMillis: Long? = null
     private var pendingEditedGps: GpsSnapshot? = null
+    private var pendingEditedWeather: WeatherSnapshot? = null
     private var hasPendingLocationChange: Boolean = false
     private var isBusy = false
 
@@ -85,6 +89,9 @@ class PhotoDetailActivity : AppCompatActivity() {
                 latitude = lat,
                 longitude = lon,
                 accuracyMeters = 0f,
+                altitudeMeters = 0.0,
+                hasAltitude = false,
+                isMslAltitude = false,
                 city = title,
                 district = "",
                 province = "",
@@ -590,6 +597,9 @@ class PhotoDetailActivity : AppCompatActivity() {
                                 latitude = resolved.latitude,
                                 longitude = resolved.longitude,
                                 accuracyMeters = 0f,
+                                altitudeMeters = 0.0,
+                                hasAltitude = false,
+                                isMslAltitude = false,
                                 city = resolved.city.ifBlank { resolved.locationTitle },
                                 district = resolved.district,
                                 province = resolved.province,
@@ -625,11 +635,19 @@ class PhotoDetailActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
 
+                val nextLat = parsedLat ?: baseGps.latitude
+                val nextLon = parsedLon ?: baseGps.longitude
+                val coordsMoved = abs(nextLat - baseGps.latitude) > 0.0001 ||
+                    abs(nextLon - baseGps.longitude) > 0.0001
+
                 val updatedGps = baseGps.copy(
                     hasFix = true,
-                    latitude = parsedLat ?: baseGps.latitude,
-                    longitude = parsedLon ?: baseGps.longitude,
+                    latitude = nextLat,
+                    longitude = nextLon,
                     accuracyMeters = 0f,
+                    altitudeMeters = if (coordsMoved) 0.0 else baseGps.altitudeMeters,
+                    hasAltitude = if (coordsMoved) false else baseGps.hasAltitude,
+                    isMslAltitude = if (coordsMoved) false else baseGps.isMslAltitude,
                     city = titleText.ifBlank { baseGps.city },
                     district = if (titleText.isNotBlank()) "" else baseGps.district,
                     province = if (titleText.isNotBlank()) "" else baseGps.province,
@@ -646,6 +664,32 @@ class PhotoDetailActivity : AppCompatActivity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun resolveEditedWeather(
+        cfg: WatermarkConfig,
+        editedGps: GpsSnapshot,
+        origGps: GpsSnapshot,
+        editedMillis: Long,
+        origMillis: Long,
+        origWeather: WeatherSnapshot?
+    ): WeatherSnapshot? {
+        if (cfg.watermarkStyle != WatermarkStyle.GPS_CAM_PREMIUM) return null
+        if (!editedGps.hasFix) {
+            return WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+        }
+        val sameCoords = abs(editedGps.latitude - origGps.latitude) < 0.005 &&
+            abs(editedGps.longitude - origGps.longitude) < 0.005
+        val sameTime = abs(editedMillis - origMillis) < 3_600_000L
+        if (sameCoords && sameTime && origWeather != null && origWeather.hasData) {
+            return origWeather
+        }
+        return OpenMeteoWeatherProvider.getOrFetchHistoricalBlocking(
+            this,
+            editedGps.latitude,
+            editedGps.longitude,
+            editedMillis
+        )
     }
 
     private fun renderEditPreview(editedMillis: Long, editedGps: GpsSnapshot) {
@@ -673,7 +717,9 @@ class PhotoDetailActivity : AppCompatActivity() {
             binding.btnSaveEditedCopy.isEnabled = false
             lifecycleScope.launch(Dispatchers.Default) {
                 val logoBmp = WatermarkRenderer.loadLogoBitmap(this@PhotoDetailActivity, previewCfg)
-                val mapThumb = if (previewCfg.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA && editedGps.hasFix) {
+                val needsMap = (previewCfg.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA ||
+                    previewCfg.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) && editedGps.hasFix
+                val mapThumb = if (needsMap) {
                     SatelliteMapThumbnailProvider.getOrFetchBlocking(
                         this@PhotoDetailActivity,
                         editedGps.latitude,
@@ -682,6 +728,14 @@ class PhotoDetailActivity : AppCompatActivity() {
                 } else {
                     null
                 }
+                val resolvedWeather = resolveEditedWeather(
+                    cfg = previewCfg,
+                    editedGps = editedGps,
+                    origGps = vCtx.gps,
+                    editedMillis = normalizedMillis,
+                    origMillis = vCtx.originalDisplayMillis,
+                    origWeather = vCtx.weather
+                )
                 val rendered = WatermarkRenderer.renderOntoBitmap(
                     source = vCtx.previewFrameBitmap,
                     config = previewCfg,
@@ -691,7 +745,9 @@ class PhotoDetailActivity : AppCompatActivity() {
                     forceOpaqueBackground = false,
                     replaceExistingWatermark = !vCtx.hasCleanOriginal,
                     oldGpsForRemoval = vCtx.gps,
-                    mapThumbnailBitmap = mapThumb
+                    mapThumbnailBitmap = mapThumb,
+                    weather = resolvedWeather,
+                    oldWeatherForRemoval = vCtx.weather
                 )
                 val formattedStamp = previewCfg.formatTimestamp(editedGps, normalizedMillis)
                 val locationLabel = if (editedGps.hasFix) editedGps.buildLocationHeadline() else "Location"
@@ -700,6 +756,7 @@ class PhotoDetailActivity : AppCompatActivity() {
                     binding.btnSaveEditedCopy.isEnabled = true
                     pendingEditedMillis = normalizedMillis
                     pendingEditedGps = editedGps
+                    pendingEditedWeather = resolvedWeather
                     val oldPreview = previewBitmap
                     previewBitmap = rendered
                     binding.ivFullPhoto.setImageBitmap(rendered)
@@ -728,7 +785,9 @@ class PhotoDetailActivity : AppCompatActivity() {
         binding.btnSaveEditedCopy.isEnabled = false
         lifecycleScope.launch(Dispatchers.Default) {
             val logoBmp = WatermarkRenderer.loadLogoBitmap(this@PhotoDetailActivity, previewCfg)
-            val mapThumb = if (previewCfg.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA && editedGps.hasFix) {
+            val needsMap = (previewCfg.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA ||
+                previewCfg.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) && editedGps.hasFix
+            val mapThumb = if (needsMap) {
                 SatelliteMapThumbnailProvider.getOrFetchBlocking(
                     this@PhotoDetailActivity,
                     editedGps.latitude,
@@ -737,6 +796,14 @@ class PhotoDetailActivity : AppCompatActivity() {
             } else {
                 null
             }
+            val resolvedWeather = resolveEditedWeather(
+                cfg = previewCfg,
+                editedGps = editedGps,
+                origGps = ctx.gps,
+                editedMillis = normalizedMillis,
+                origMillis = ctx.originalDisplayMillis,
+                origWeather = ctx.weather
+            )
             val rendered = WatermarkRenderer.renderOntoBitmap(
                 source = ctx.sourceBitmap,
                 config = previewCfg,
@@ -746,7 +813,9 @@ class PhotoDetailActivity : AppCompatActivity() {
                 forceOpaqueBackground = false,
                 replaceExistingWatermark = !ctx.hasCleanOriginal,
                 oldGpsForRemoval = ctx.gps,
-                mapThumbnailBitmap = mapThumb
+                mapThumbnailBitmap = mapThumb,
+                weather = resolvedWeather,
+                oldWeatherForRemoval = ctx.weather
             )
             val formattedStamp = previewCfg.formatTimestamp(editedGps, normalizedMillis)
             val locationLabel = if (editedGps.hasFix) editedGps.buildLocationHeadline() else "Location"
@@ -755,6 +824,7 @@ class PhotoDetailActivity : AppCompatActivity() {
                 binding.btnSaveEditedCopy.isEnabled = true
                 pendingEditedMillis = normalizedMillis
                 pendingEditedGps = editedGps
+                pendingEditedWeather = resolvedWeather
                 val oldPreview = previewBitmap
                 previewBitmap = rendered
                 binding.ivFullPhoto.setImageBitmap(rendered)
@@ -772,6 +842,7 @@ class PhotoDetailActivity : AppCompatActivity() {
     private fun cancelEditPreview() {
         pendingEditedMillis = null
         pendingEditedGps = null
+        pendingEditedWeather = null
         hasPendingLocationChange = false
         binding.progressVideoProcessing.visibility = View.GONE
         binding.layoutPreviewConfirmBar.visibility = View.GONE
@@ -810,7 +881,8 @@ class PhotoDetailActivity : AppCompatActivity() {
                     is24HourFormat = appCfg.is24HourFormat,
                     dateFormatPattern = appCfg.dateFormatPattern,
                     editedGps = editedGps,
-                    preserveGpsTimeline = keepMovingTimeline
+                    preserveGpsTimeline = keepMovingTimeline,
+                    editedWeather = pendingEditedWeather ?: vCtx.weather
                 ) { progress ->
                     val pct = (progress * 100f).toInt().coerceIn(0, 100)
                     runOnUiThread {
@@ -834,6 +906,7 @@ class PhotoDetailActivity : AppCompatActivity() {
                         currentFilePath = null
                         pendingEditedMillis = null
                         pendingEditedGps = null
+                        pendingEditedWeather = null
                         hasPendingLocationChange = false
                         binding.layoutPreviewConfirmBar.visibility = View.GONE
 
@@ -888,7 +961,8 @@ class PhotoDetailActivity : AppCompatActivity() {
                 editedMillis = editedMillis,
                 is24HourFormat = appCfg.is24HourFormat,
                 dateFormatPattern = appCfg.dateFormatPattern,
-                editedGps = editedGps
+                editedGps = editedGps,
+                editedWeather = pendingEditedWeather ?: ctx.weather
             )
             withContext(Dispatchers.Main) {
                 isBusy = false
@@ -907,6 +981,7 @@ class PhotoDetailActivity : AppCompatActivity() {
                     }
                     pendingEditedMillis = null
                     pendingEditedGps = null
+                    pendingEditedWeather = null
                     binding.layoutPreviewConfirmBar.visibility = View.GONE
                     refreshHeaderAndPhotoView()
 

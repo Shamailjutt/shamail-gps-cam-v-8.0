@@ -34,7 +34,18 @@ enum class WatermarkStyle {
     CLASSIC_CARD,
     COMPACT_STRIP,
     MODERN_BANNER,
-    GPS_MAP_CAMERA
+    GPS_MAP_CAMERA,
+    GPS_CAM_PREMIUM
+}
+
+enum class TemperatureUnit {
+    CELSIUS,
+    FAHRENHEIT
+}
+
+enum class AltitudeUnit {
+    METRES,
+    FEET
 }
 
 enum class WatermarkTextColor(val hex: String) {
@@ -54,12 +65,29 @@ enum class ResolutionPreset(val maxLongEdge: Int) {
     HD(1280)
 }
 
+data class WeatherSnapshot(
+    val hasData: Boolean = false,
+    val temperatureCelsius: Double = 0.0,
+    val weatherCode: Int = -1,
+    val conditionLabel: String = "",
+    val humidityPercent: Int = -1,
+    val windSpeedKmh: Double = -1.0,
+    val isHistorical: Boolean = false,
+    val isCurrentFallback: Boolean = false,
+    val fetchedAtMillis: Long = 0L,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val statusLabel: String = ""
+)
+
 data class GpsSnapshot(
     val hasFix: Boolean = false,
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
     val accuracyMeters: Float = 0f,
     val altitudeMeters: Double = 0.0,
+    val hasAltitude: Boolean = false,
+    val isMslAltitude: Boolean = false,
     val gpsTimestampMillis: Long = 0L,
     val city: String = "",
     val district: String = "",
@@ -124,8 +152,21 @@ data class WatermarkConfig(
     val defaultFlashMode: Int = 0,
     val defaultLensFacing: Int = 1,
     val autoLocationEnabled: Boolean = true,
-    val openEditorAfterCapture: Boolean = true
+    val openEditorAfterCapture: Boolean = true,
+    // GPS Cam Premium settings (affect ONLY WatermarkStyle.GPS_CAM_PREMIUM)
+    val premiumBottomMessageEnabled: Boolean = true,
+    val premiumBottomMessage: String = DEFAULT_PREMIUM_BOTTOM_MESSAGE,
+    val premiumShowWeather: Boolean = true,
+    val premiumShowHumidity: Boolean = true,
+    val premiumShowWindSpeed: Boolean = true,
+    val premiumShowAltitude: Boolean = true,
+    val premiumTemperatureUnit: TemperatureUnit = TemperatureUnit.CELSIUS,
+    val premiumAltitudeUnit: AltitudeUnit = AltitudeUnit.METRES
 ) {
+    companion object {
+        const val DEFAULT_PREMIUM_BOTTOM_MESSAGE = "Note : Captured by GPS Cam by Shamail"
+    }
+
     fun resolveTimestampMillis(gps: GpsSnapshot, nowMillis: Long = System.currentTimeMillis()): Long {
         return when (timestampMode) {
             TimestampMode.AUTO_DEVICE -> nowMillis

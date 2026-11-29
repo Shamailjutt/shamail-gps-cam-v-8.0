@@ -17,23 +17,27 @@ import android.util.Log
 import android.util.Size
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import com.shamail.gpscam.data.AltitudeUnit
 import com.shamail.gpscam.data.CoordFormat
 import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.LocationSource
 import com.shamail.gpscam.data.ResolutionPreset
 import com.shamail.gpscam.data.SavedPhotoItem
+import com.shamail.gpscam.data.TemperatureUnit
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
 import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkPosition
 import com.shamail.gpscam.data.WatermarkSize
 import com.shamail.gpscam.data.WatermarkStyle
+import com.shamail.gpscam.data.WeatherSnapshot
 import com.shamail.gpscam.metadata.PhotoMetadataEngine
 import com.shamail.gpscam.video.Mp4MetadataUpdater
 import com.shamail.gpscam.video.Mp4VideoMetadata
 import com.shamail.gpscam.video.VideoWatermarkProcessor
 import com.shamail.gpscam.watermark.SatelliteMapThumbnailProvider
 import com.shamail.gpscam.watermark.WatermarkRenderer
+import com.shamail.gpscam.weather.OpenMeteoWeatherProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -104,7 +108,8 @@ data class EditablePhotoContext(
     val hasCleanOriginal: Boolean,
     val sourceExif: SourceExifSnapshot,
     val cameraMake: String?,
-    val cameraModel: String?
+    val cameraModel: String?,
+    val weather: WeatherSnapshot? = null
 )
 
 data class EditableVideoContext(
@@ -119,7 +124,8 @@ data class EditableVideoContext(
     val originalCaptureMillis: Long,
     val originalSourceName: String,
     val hasCleanOriginal: Boolean,
-    val durationMillis: Long
+    val durationMillis: Long,
+    val weather: WeatherSnapshot? = null
 )
 
 object PhotoStorageManager {
@@ -318,14 +324,44 @@ object PhotoStorageManager {
         hasCustomOverrides: Boolean = false,
         originalCaptureGps: GpsSnapshot? = null,
         originalSourceExif: SourceExifSnapshot? = null,
-        sourceDisplayName: String? = null
+        sourceDisplayName: String? = null,
+        weatherSnapshot: WeatherSnapshot? = null
     ): Uri? {
         val displayedMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             config.resolveTimestampMillis(gps, captureDeviceMillis)
         )
         val logoBitmap = WatermarkRenderer.loadLogoBitmap(context, config)
-        val mapThumb = if (config.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA && gps.hasFix) {
+        val needsMap = config.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA ||
+            config.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM
+        val mapThumb = if (needsMap && gps.hasFix) {
             SatelliteMapThumbnailProvider.getOrFetchBlocking(context, gps.latitude, gps.longitude)
+        } else {
+            null
+        }
+        val resolvedWeather = if (config.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            when {
+                weatherSnapshot != null && weatherSnapshot.hasData -> weatherSnapshot
+                !gps.hasFix -> WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+                isGalleryImport -> {
+                    if (weatherSnapshot != null) {
+                        weatherSnapshot
+                    } else {
+                        val reliableMillis = originalSourceExif?.dateTimeMillis
+                        if (reliableMillis != null) {
+                            OpenMeteoWeatherProvider.getOrFetchHistoricalBlocking(
+                                context,
+                                gps.latitude,
+                                gps.longitude,
+                                reliableMillis
+                            )
+                        } else {
+                            WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+                        }
+                    }
+                }
+                else -> OpenMeteoWeatherProvider.getOrFetchCurrentBlocking(context, gps.latitude, gps.longitude)
+                    ?: WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+            }
         } else {
             null
         }
@@ -335,7 +371,8 @@ object PhotoStorageManager {
             gps = gps,
             logoBitmap = logoBitmap,
             captureMillis = displayedMillis,
-            mapThumbnailBitmap = mapThumb
+            mapThumbnailBitmap = mapThumb,
+            weather = resolvedWeather
         )
 
         val fileStamp = PhotoMetadataEngine.formatFileStamp(displayedMillis)
@@ -410,7 +447,8 @@ object PhotoStorageManager {
                 config = config,
                 gps = gps,
                 displayMillis = displayedMillis,
-                originalCaptureMillis = effectiveOriginalMillis
+                originalCaptureMillis = effectiveOriginalMillis,
+                weather = resolvedWeather
             )
 
             val historyEntries = mutableListOf<PhotoEditHistoryEntry>()
@@ -497,6 +535,9 @@ object PhotoStorageManager {
             if (cachedBitmap != null && parsedMeta != null) {
                 val gps = jsonToGps(parsedMeta.optJSONObject("gps"))
                 val cfg = jsonToConfig(parsedMeta.optJSONObject("config"), fallbackConfig)
+                val storedWeather = parsedMeta.optJSONObject("weather")?.let {
+                    OpenMeteoWeatherProvider.jsonToWeather(it)
+                }
                 val storedDisplayMillis = parsedMeta.optLong("displayMillis", System.currentTimeMillis())
                 val storedCaptureMillis = parsedMeta.optLong(
                     "originalCaptureMillis",
@@ -512,7 +553,8 @@ object PhotoStorageManager {
                     hasCleanOriginal = true,
                     sourceExif = sourceExif,
                     cameraMake = sourceExif.make,
-                    cameraModel = sourceExif.model
+                    cameraModel = sourceExif.model,
+                    weather = storedWeather
                 )
             }
         }
@@ -610,7 +652,8 @@ object PhotoStorageManager {
         editedMillis: Long,
         is24HourFormat: Boolean,
         dateFormatPattern: String,
-        editedGps: GpsSnapshot = editable.gps
+        editedGps: GpsSnapshot = editable.gps,
+        editedWeather: WeatherSnapshot? = editable.weather
     ): Pair<Uri, String>? {
         val normalizedEditedMillis = PhotoMetadataEngine.normalizeToSecondMillis(editedMillis)
         val updatedConfig = editable.config.copy(
@@ -621,8 +664,24 @@ object PhotoStorageManager {
             showWatermark = true
         )
         val logoBitmap = WatermarkRenderer.loadLogoBitmap(context, updatedConfig)
-        val mapThumb = if (updatedConfig.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA && editedGps.hasFix) {
+        val needsMap = updatedConfig.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA ||
+            updatedConfig.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM
+        val mapThumb = if (needsMap && editedGps.hasFix) {
             SatelliteMapThumbnailProvider.getOrFetchBlocking(context, editedGps.latitude, editedGps.longitude)
+        } else {
+            null
+        }
+        val resolvedWeather = if (updatedConfig.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            when {
+                editedWeather != null -> editedWeather
+                editedGps.hasFix -> OpenMeteoWeatherProvider.getOrFetchHistoricalBlocking(
+                    context,
+                    editedGps.latitude,
+                    editedGps.longitude,
+                    normalizedEditedMillis
+                )
+                else -> WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+            }
         } else {
             null
         }
@@ -644,7 +703,9 @@ object PhotoStorageManager {
             captureMillis = normalizedEditedMillis,
             forceOpaqueBackground = false,
             replaceExistingWatermark = false,
-            mapThumbnailBitmap = mapThumb
+            mapThumbnailBitmap = mapThumb,
+            weather = resolvedWeather,
+            oldWeatherForRemoval = editable.weather
         )
 
         val stamp = PhotoMetadataEngine.formatFileStamp(normalizedEditedMillis)
@@ -691,7 +752,8 @@ object PhotoStorageManager {
                 config = updatedConfig,
                 gps = editedGps,
                 displayMillis = normalizedEditedMillis,
-                originalCaptureMillis = editable.originalCaptureMillis
+                originalCaptureMillis = editable.originalCaptureMillis,
+                weather = resolvedWeather
             )
 
             val historyEntries = mutableListOf<PhotoEditHistoryEntry>()
@@ -1610,7 +1672,8 @@ object PhotoStorageManager {
         config: WatermarkConfig,
         gps: GpsSnapshot,
         displayMillis: Long,
-        originalCaptureMillis: Long
+        originalCaptureMillis: Long,
+        weather: WeatherSnapshot? = null
     ) {
         runCatching {
             if (cleanSourceBitmap.isRecycled) return@runCatching
@@ -1626,39 +1689,11 @@ object PhotoStorageManager {
             val metaJson = JSONObject().apply {
                 put("displayMillis", displayMillis)
                 put("originalCaptureMillis", originalCaptureMillis)
-                put("gps", JSONObject().apply {
-                    put("hasFix", gps.hasFix)
-                    put("latitude", gps.latitude)
-                    put("longitude", gps.longitude)
-                    put("accuracyMeters", gps.accuracyMeters.toDouble())
-                    put("altitudeMeters", gps.altitudeMeters)
-                    put("gpsTimestampMillis", gps.gpsTimestampMillis)
-                    put("city", gps.city)
-                    put("district", gps.district)
-                    put("province", gps.province)
-                    put("country", gps.country)
-                    put("streetAddress", gps.streetAddress)
-                    put("isOfflineAddress", gps.isOfflineAddress)
-                    put("locationSource", gps.locationSource.name)
-                })
-                put("config", JSONObject().apply {
-                    put("organizationName", config.organizationName)
-                    put("customLogoPath", config.customLogoPath ?: "")
-                    put("is24HourFormat", config.is24HourFormat)
-                    put("dateFormatPattern", config.dateFormatPattern)
-                    put("watermarkSize", config.watermarkSize.name)
-                    put("watermarkOpacity", config.watermarkOpacity)
-                    put("fontScale", config.fontScale.toDouble())
-                    put("watermarkPosition", config.watermarkPosition.name)
-                    put("watermarkStyle", config.watermarkStyle.name)
-                    put("showLocationTitle", config.showLocationTitle)
-                    put("showFullAddress", config.showFullAddress)
-                    put("showCoordinates", config.showCoordinates)
-                    put("showDateTime", config.showDateTime)
-                    put("showLogo", config.showLogo)
-                    put("coordFormat", config.coordFormat.name)
-                    put("jpegQuality", config.jpegQuality)
-                })
+                put("gps", gpsToJson(gps))
+                put("config", configToJson(config))
+                if (weather != null) {
+                    put("weather", OpenMeteoWeatherProvider.weatherToJson(weather))
+                }
             }
             File(dir, "$safeKey.json").writeText(metaJson.toString())
 
@@ -1675,6 +1710,35 @@ object PhotoStorageManager {
         }
     }
 
+    private fun configToJson(config: WatermarkConfig): JSONObject {
+        return JSONObject().apply {
+            put("organizationName", config.organizationName)
+            put("customLogoPath", config.customLogoPath ?: "")
+            put("is24HourFormat", config.is24HourFormat)
+            put("dateFormatPattern", config.dateFormatPattern)
+            put("watermarkSize", config.watermarkSize.name)
+            put("watermarkOpacity", config.watermarkOpacity)
+            put("fontScale", config.fontScale.toDouble())
+            put("watermarkPosition", config.watermarkPosition.name)
+            put("watermarkStyle", config.watermarkStyle.name)
+            put("showLocationTitle", config.showLocationTitle)
+            put("showFullAddress", config.showFullAddress)
+            put("showCoordinates", config.showCoordinates)
+            put("showDateTime", config.showDateTime)
+            put("showLogo", config.showLogo)
+            put("coordFormat", config.coordFormat.name)
+            put("jpegQuality", config.jpegQuality)
+            put("premiumBottomMessageEnabled", config.premiumBottomMessageEnabled)
+            put("premiumBottomMessage", config.premiumBottomMessage)
+            put("premiumShowWeather", config.premiumShowWeather)
+            put("premiumShowHumidity", config.premiumShowHumidity)
+            put("premiumShowWindSpeed", config.premiumShowWindSpeed)
+            put("premiumShowAltitude", config.premiumShowAltitude)
+            put("premiumTemperatureUnit", config.premiumTemperatureUnit.name)
+            put("premiumAltitudeUnit", config.premiumAltitudeUnit.name)
+        }
+    }
+
     private fun gpsToJson(gps: GpsSnapshot): JSONObject {
         return JSONObject().apply {
             put("hasFix", gps.hasFix)
@@ -1682,6 +1746,8 @@ object PhotoStorageManager {
             put("longitude", gps.longitude)
             put("accuracyMeters", gps.accuracyMeters.toDouble())
             put("altitudeMeters", gps.altitudeMeters)
+            put("hasAltitude", gps.hasAltitude)
+            put("isMslAltitude", gps.isMslAltitude)
             put("gpsTimestampMillis", gps.gpsTimestampMillis)
             put("city", gps.city)
             put("district", gps.district)
@@ -1731,12 +1797,20 @@ object PhotoStorageManager {
     private fun jsonToGps(obj: JSONObject?): GpsSnapshot {
         if (obj == null) return GpsSnapshot()
         val sourceStr = obj.optString("locationSource", LocationSource.LIVE_GPS.name)
+        val alt = obj.optDouble("altitudeMeters", 0.0)
+        val hasAlt = if (obj.has("hasAltitude")) {
+            obj.optBoolean("hasAltitude", false)
+        } else {
+            alt.isFinite() && abs(alt) > 0.01
+        }
         return GpsSnapshot(
             hasFix = obj.optBoolean("hasFix", false),
             latitude = obj.optDouble("latitude", 0.0),
             longitude = obj.optDouble("longitude", 0.0),
             accuracyMeters = obj.optDouble("accuracyMeters", 0.0).toFloat(),
-            altitudeMeters = obj.optDouble("altitudeMeters", 0.0),
+            altitudeMeters = alt,
+            hasAltitude = hasAlt,
+            isMslAltitude = obj.optBoolean("isMslAltitude", false),
             gpsTimestampMillis = obj.optLong("gpsTimestampMillis", 0L),
             city = obj.optString("city", ""),
             district = obj.optString("district", ""),
@@ -1755,6 +1829,8 @@ object PhotoStorageManager {
         val posStr = obj.optString("watermarkPosition", fallback.watermarkPosition.name)
         val styleStr = obj.optString("watermarkStyle", fallback.watermarkStyle.name)
         val coordStr = obj.optString("coordFormat", fallback.coordFormat.name)
+        val tempUnitStr = obj.optString("premiumTemperatureUnit", fallback.premiumTemperatureUnit.name)
+        val altUnitStr = obj.optString("premiumAltitudeUnit", fallback.premiumAltitudeUnit.name)
         val logoPath = obj.optString("customLogoPath", "").ifBlank { null }
         return fallback.copy(
             organizationName = obj.optString("organizationName", fallback.organizationName),
@@ -1772,7 +1848,20 @@ object PhotoStorageManager {
             showDateTime = obj.optBoolean("showDateTime", fallback.showDateTime),
             showLogo = obj.optBoolean("showLogo", fallback.showLogo),
             coordFormat = runCatching { CoordFormat.valueOf(coordStr) }.getOrDefault(fallback.coordFormat),
-            jpegQuality = obj.optInt("jpegQuality", fallback.jpegQuality).coerceIn(70, 100)
+            jpegQuality = obj.optInt("jpegQuality", fallback.jpegQuality).coerceIn(70, 100),
+            premiumBottomMessageEnabled = obj.optBoolean(
+                "premiumBottomMessageEnabled",
+                fallback.premiumBottomMessageEnabled
+            ),
+            premiumBottomMessage = obj.optString("premiumBottomMessage", fallback.premiumBottomMessage),
+            premiumShowWeather = obj.optBoolean("premiumShowWeather", fallback.premiumShowWeather),
+            premiumShowHumidity = obj.optBoolean("premiumShowHumidity", fallback.premiumShowHumidity),
+            premiumShowWindSpeed = obj.optBoolean("premiumShowWindSpeed", fallback.premiumShowWindSpeed),
+            premiumShowAltitude = obj.optBoolean("premiumShowAltitude", fallback.premiumShowAltitude),
+            premiumTemperatureUnit = runCatching { TemperatureUnit.valueOf(tempUnitStr) }
+                .getOrDefault(fallback.premiumTemperatureUnit),
+            premiumAltitudeUnit = runCatching { AltitudeUnit.valueOf(altUnitStr) }
+                .getOrDefault(fallback.premiumAltitudeUnit)
         )
     }
 
@@ -1909,6 +1998,7 @@ object PhotoStorageManager {
         captureDeviceMillis: Long = System.currentTimeMillis(),
         replaceExistingWatermark: Boolean = false,
         oldGpsForRemoval: GpsSnapshot? = null,
+        weatherSnapshot: WeatherSnapshot? = null,
         onProgress: ((Float) -> Unit)? = null
     ): Pair<Uri, String>? {
         val logoBitmap = WatermarkRenderer.loadLogoBitmap(context, config)
@@ -1918,6 +2008,18 @@ object PhotoStorageManager {
 
         val effectiveTimeline = gpsTimeline.filter { it.gps.hasFix }.sortedBy { it.offsetMs }
         val primaryGps = effectiveTimeline.firstOrNull()?.gps ?: gps
+
+        val resolvedWeather = if (config.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            when {
+                weatherSnapshot != null && weatherSnapshot.hasData -> weatherSnapshot
+                !primaryGps.hasFix -> WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+                weatherSnapshot != null -> weatherSnapshot
+                else -> OpenMeteoWeatherProvider.getOrFetchCurrentBlocking(context, primaryGps.latitude, primaryGps.longitude)
+                    ?: WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+            }
+        } else {
+            null
+        }
 
         val tempRendered = File(context.cacheDir, "rendered_vid_${System.nanoTime()}.mp4")
         try {
@@ -1933,6 +2035,7 @@ object PhotoStorageManager {
                 baseTimestampMillis = displayedMillis,
                 replaceExistingWatermark = replaceExistingWatermark,
                 oldGpsForRemoval = oldGpsForRemoval,
+                weatherSnapshot = resolvedWeather,
                 onProgress = onProgress
             )
             if (!procResult.success || !tempRendered.exists() || tempRendered.length() < 1024L) {
@@ -1955,7 +2058,8 @@ object PhotoStorageManager {
                     gpsTimeline = effectiveTimeline,
                     displayMillis = displayedMillis,
                     originalCaptureMillis = displayedMillis,
-                    durationMillis = procResult.durationMillis
+                    durationMillis = procResult.durationMillis,
+                    weather = resolvedWeather
                 )
             }
 
@@ -1981,6 +2085,7 @@ object PhotoStorageManager {
             runCatching { JSONObject(cleanMetaFile.readText()) }.getOrNull()
         } else null
         val cachedTimeline = jsonArrayToGpsTimeline(metaObj?.optJSONArray("gpsTimeline"))
+        val cachedWeather = metaObj?.optJSONObject("weather")?.let { OpenMeteoWeatherProvider.jsonToWeather(it) }
 
         if (cleanVidFile.exists() && metaObj != null) {
             val frame = loadVideoFrameBitmap(context, videoUri, cleanVidFile.absolutePath, 0L)
@@ -2002,7 +2107,8 @@ object PhotoStorageManager {
                     originalCaptureMillis = origMs,
                     originalSourceName = displayName,
                     hasCleanOriginal = true,
-                    durationMillis = durMs
+                    durationMillis = durMs,
+                    weather = cachedWeather
                 )
             }
         }
@@ -2068,7 +2174,8 @@ object PhotoStorageManager {
             originalCaptureMillis = origMillis,
             originalSourceName = displayName,
             hasCleanOriginal = false,
-            durationMillis = vidMeta.durationMillis
+            durationMillis = vidMeta.durationMillis,
+            weather = cachedWeather
         )
     }
 
@@ -2080,6 +2187,7 @@ object PhotoStorageManager {
         dateFormatPattern: String,
         editedGps: GpsSnapshot,
         preserveGpsTimeline: Boolean = false,
+        editedWeather: WeatherSnapshot? = editable.weather,
         onProgress: ((Float) -> Unit)? = null
     ): Pair<Uri, String>? {
         val updatedConfig = editable.config.copy(
@@ -2111,6 +2219,7 @@ object PhotoStorageManager {
             captureDeviceMillis = editedMillis,
             replaceExistingWatermark = cleanSource == null,
             oldGpsForRemoval = editable.gps,
+            weatherSnapshot = editedWeather,
             onProgress = onProgress
         )
     }
@@ -2194,7 +2303,8 @@ object PhotoStorageManager {
         gpsTimeline: List<VideoGpsKeyframe>,
         displayMillis: Long,
         originalCaptureMillis: Long,
-        durationMillis: Long
+        durationMillis: Long,
+        weather: WeatherSnapshot? = null
     ) {
         runCatching {
             val dir = File(context.filesDir, VIDEO_SOURCE_CACHE_DIR)
@@ -2214,24 +2324,10 @@ object PhotoStorageManager {
                 put("durationMillis", durationMillis)
                 put("gps", gpsToJson(gps))
                 put("gpsTimeline", gpsTimelineToJsonArray(gpsTimeline))
-                put("config", JSONObject().apply {
-                    put("organizationName", config.organizationName)
-                    put("customLogoPath", config.customLogoPath ?: "")
-                    put("is24HourFormat", config.is24HourFormat)
-                    put("dateFormatPattern", config.dateFormatPattern)
-                    put("watermarkSize", config.watermarkSize.name)
-                    put("watermarkOpacity", config.watermarkOpacity)
-                    put("fontScale", config.fontScale.toDouble())
-                    put("watermarkPosition", config.watermarkPosition.name)
-                    put("watermarkStyle", config.watermarkStyle.name)
-                    put("showLocationTitle", config.showLocationTitle)
-                    put("showFullAddress", config.showFullAddress)
-                    put("showCoordinates", config.showCoordinates)
-                    put("showDateTime", config.showDateTime)
-                    put("showLogo", config.showLogo)
-                    put("coordFormat", config.coordFormat.name)
-                    put("jpegQuality", config.jpegQuality)
-                })
+                put("config", configToJson(config))
+                if (weather != null) {
+                    put("weather", OpenMeteoWeatherProvider.weatherToJson(weather))
+                }
             }
             File(dir, "$safeKey.json").writeText(metaJson.toString())
 

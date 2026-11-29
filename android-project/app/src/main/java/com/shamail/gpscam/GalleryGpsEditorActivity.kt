@@ -32,6 +32,7 @@ import com.shamail.gpscam.data.WatermarkPosition
 import com.shamail.gpscam.data.WatermarkSize
 import com.shamail.gpscam.data.WatermarkStyle
 import com.shamail.gpscam.data.WatermarkTextColor
+import com.shamail.gpscam.data.WeatherSnapshot
 import com.shamail.gpscam.databinding.ActivityGalleryGpsEditorBinding
 import com.shamail.gpscam.location.LocationInputResolver
 import com.shamail.gpscam.metadata.PhotoMetadataEngine
@@ -40,6 +41,7 @@ import com.shamail.gpscam.storage.SourceExifSnapshot
 import com.shamail.gpscam.ui.SequentialDateTimePicker
 import com.shamail.gpscam.watermark.SatelliteMapThumbnailProvider
 import com.shamail.gpscam.watermark.WatermarkRenderer
+import com.shamail.gpscam.weather.OpenMeteoWeatherProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -75,6 +77,8 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
     private var previewRenderJob: Job? = null
     private var isSaving = false
     private var hasUserChangedLocationInEditor: Boolean = false
+    private var hasReliableTimestamp: Boolean = false
+    private var workingWeather: WeatherSnapshot? = null
     private var initialVideoTitleInput: String = ""
     private var initialVideoAddressInput: String = ""
     private var initialVideoLatInput: String = ""
@@ -128,11 +132,15 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
             val wasBookmark = data.getBooleanExtra("picked_was_saved_bookmark", false)
 
             hasUserChangedLocationInEditor = true
+            workingWeather = null
             workingGps = GpsSnapshot(
                 hasFix = true,
                 latitude = lat,
                 longitude = lon,
                 accuracyMeters = 0f,
+                altitudeMeters = 0.0,
+                hasAltitude = false,
+                isMslAltitude = false,
                 gpsTimestampMillis = System.currentTimeMillis(),
                 city = title,
                 streetAddress = address,
@@ -172,6 +180,9 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 latitude = intent.getDoubleExtra("gps_lat", 31.520370),
                 longitude = intent.getDoubleExtra("gps_lon", 74.358749),
                 accuracyMeters = 0f,
+                altitudeMeters = intent.getDoubleExtra("gps_alt", 0.0),
+                hasAltitude = intent.getBooleanExtra("gps_has_alt", false),
+                isMslAltitude = intent.getBooleanExtra("gps_is_msl", false),
                 gpsTimestampMillis = now,
                 city = intent.getStringExtra("gps_city").orEmpty().ifBlank { "Lahore, Punjab, Pakistan" },
                 district = intent.getStringExtra("gps_district").orEmpty(),
@@ -278,6 +289,8 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                     selectedIsVideo = true
                     selectedDisplayName = dispName
                     hasUserChangedLocationInEditor = false
+                    workingWeather = null
+                    hasReliableTimestamp = (vidCtx != null || vidMeta?.creationTimeMillis != null || workingConfig.timestampMode == TimestampMode.MANUAL)
                     if (frame != null) {
                         val prev = previewBaseBitmap
                         previewBaseBitmap = frame
@@ -285,6 +298,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                             prev.recycle()
                         }
                         if (vidCtx != null) {
+                            workingWeather = vidCtx.weather
                             if (vidCtx.gps.hasFix) {
                                 workingGps = vidCtx.gps
                                 populateLocationInputsFromGps()
@@ -338,6 +352,8 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                     selectedIsVideo = false
                     selectedDisplayName = dispName
                     sourceExifSnapshot = exifSnap
+                    workingWeather = null
+                    hasReliableTimestamp = (exifSnap.dateTimeMillis != null || workingConfig.timestampMode == TimestampMode.MANUAL)
                     if (exifSnap.dateTimeMillis != null) {
                         workingConfig = workingConfig.copy(
                             timestampMode = TimestampMode.MANUAL,
@@ -351,6 +367,9 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                             latitude = exifSnap.latitude,
                             longitude = exifSnap.longitude,
                             accuracyMeters = 0f,
+                            altitudeMeters = 0.0,
+                            hasAltitude = false,
+                            isMslAltitude = false,
                             gpsTimestampMillis = exifSnap.dateTimeMillis ?: System.currentTimeMillis(),
                             city = resolvedOrigLoc?.city?.ifBlank { resolvedOrigLoc.locationTitle }
                                 ?: String.format(Locale.US, "GPS %.5f°, %.5f°", exifSnap.latitude, exifSnap.longitude),
@@ -397,6 +416,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
 
         when (workingConfig.watermarkStyle) {
             WatermarkStyle.GPS_MAP_CAMERA -> binding.rbGalleryStyleGpsMapCamera.isChecked = true
+            WatermarkStyle.GPS_CAM_PREMIUM -> binding.rbGalleryStyleGpsCamPremium.isChecked = true
             else -> binding.rbGalleryStyleClassic.isChecked = true
         }
 
@@ -529,6 +549,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 is24HourFormat = workingConfig.is24HourFormat,
                 dateFormatPattern = workingConfig.dateFormatPattern
             ) { confirmedMillis ->
+                hasReliableTimestamp = true
                 workingConfig = workingConfig.copy(
                     timestampMode = TimestampMode.MANUAL,
                     manualTimestampMillis = PhotoMetadataEngine.normalizeToSecondMillis(confirmedMillis)
@@ -546,6 +567,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 is24HourFormat = workingConfig.is24HourFormat,
                 dateFormatPattern = workingConfig.dateFormatPattern
             ) { confirmedMillis ->
+                hasReliableTimestamp = true
                 workingConfig = workingConfig.copy(
                     timestampMode = TimestampMode.MANUAL,
                     manualTimestampMillis = PhotoMetadataEngine.normalizeToSecondMillis(confirmedMillis)
@@ -557,6 +579,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
 
         binding.btnGalleryResetNow.setOnClickListener {
             val now = PhotoMetadataEngine.normalizeToSecondMillis(System.currentTimeMillis())
+            hasReliableTimestamp = true
             workingConfig = workingConfig.copy(
                 timestampMode = TimestampMode.AUTO_DEVICE,
                 manualTimestampMillis = now
@@ -596,6 +619,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
         binding.rgGalleryStyle.setOnCheckedChangeListener { _, checkedId ->
             val style = when (checkedId) {
                 R.id.rbGalleryStyleGpsMapCamera -> WatermarkStyle.GPS_MAP_CAMERA
+                R.id.rbGalleryStyleGpsCamPremium -> WatermarkStyle.GPS_CAM_PREMIUM
                 else -> WatermarkStyle.CLASSIC_CARD
             }
             workingConfig = workingConfig.copy(watermarkStyle = style)
@@ -691,11 +715,15 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
             binding.btnGalleryLookupLocation.isEnabled = true
             if (resolved != null) {
                 hasUserChangedLocationInEditor = true
+                workingWeather = null
                 workingGps = GpsSnapshot(
                     hasFix = true,
                     latitude = resolved.latitude,
                     longitude = resolved.longitude,
                     accuracyMeters = 0f,
+                    altitudeMeters = 0.0,
+                    hasAltitude = false,
+                    isMslAltitude = false,
                     gpsTimestampMillis = System.currentTimeMillis(),
                     city = resolved.city.ifBlank { resolved.locationTitle },
                     district = resolved.district,
@@ -739,10 +767,21 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
             hasUserChangedLocationInEditor = true
         }
 
+        val nextLat = (lat ?: workingGps.latitude).coerceIn(-90.0, 90.0)
+        val nextLon = (lon ?: workingGps.longitude).coerceIn(-180.0, 180.0)
+        val coordsChanged = abs(nextLat - workingGps.latitude) > 0.0001 ||
+            abs(nextLon - workingGps.longitude) > 0.0001
+        if (coordsChanged) {
+            workingWeather = null
+        }
+
         workingGps = workingGps.copy(
             hasFix = true,
-            latitude = (lat ?: workingGps.latitude).coerceIn(-90.0, 90.0),
-            longitude = (lon ?: workingGps.longitude).coerceIn(-180.0, 180.0),
+            latitude = nextLat,
+            longitude = nextLon,
+            altitudeMeters = if (coordsChanged) 0.0 else workingGps.altitudeMeters,
+            hasAltitude = if (coordsChanged) false else workingGps.hasAltitude,
+            isMslAltitude = if (coordsChanged) false else workingGps.isMslAltitude,
             city = headline.ifBlank { workingGps.city },
             district = "",
             province = "",
@@ -823,6 +862,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 listView.setOnItemClickListener { _, _, position, _ ->
                     val chosen = visibleItems.getOrNull(position) ?: return@setOnItemClickListener
                     hasUserChangedLocationInEditor = true
+                    workingWeather = null
                     workingGps = chosen.toGpsSnapshot()
                     populateLocationInputsFromGps()
                     renderLiveWatermarkedPreview()
@@ -858,6 +898,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 when (which) {
                     0 -> {
                         hasUserChangedLocationInEditor = true
+                        workingWeather = null
                         workingGps = entity.toGpsSnapshot()
                         populateLocationInputsFromGps()
                         renderLiveWatermarkedPreview()
@@ -941,12 +982,45 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun resolveGalleryWeather(
+        cfg: WatermarkConfig,
+        gps: GpsSnapshot,
+        targetMillis: Long
+    ): WeatherSnapshot? {
+        if (cfg.watermarkStyle != WatermarkStyle.GPS_CAM_PREMIUM) return null
+        if (!gps.hasFix) {
+            return WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+        }
+        val existing = workingWeather
+        if (existing != null &&
+            existing.hasData &&
+            abs(existing.latitude - gps.latitude) < 0.005 &&
+            abs(existing.longitude - gps.longitude) < 0.005 &&
+            abs(System.currentTimeMillis() - targetMillis) <= 3_600_000L &&
+            !existing.isHistorical
+        ) {
+            return existing
+        }
+        if (!hasReliableTimestamp) {
+            return WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+        }
+        return OpenMeteoWeatherProvider.getOrFetchHistoricalBlocking(
+            this,
+            gps.latitude,
+            gps.longitude,
+            targetMillis
+        )
+    }
+
     private fun renderLiveWatermarkedPreview() {
         val base = previewBaseBitmap ?: return
         val cfgSnap = workingConfig.copy()
         val gpsSnap = workingGps.copy()
         val logoSnap = logoBitmap
         val nowMs = System.currentTimeMillis()
+        val targetMillis = PhotoMetadataEngine.normalizeToSecondMillis(
+            cfgSnap.resolveTimestampMillis(gpsSnap, nowMs)
+        )
         val shouldReplace = selectedIsVideo &&
             (selectedDisplayName?.startsWith("SHAMAIL_VID_", ignoreCase = true) == true)
 
@@ -959,7 +1033,9 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
 
         previewRenderJob?.cancel()
         previewRenderJob = lifecycleScope.launch(Dispatchers.Default) {
-            val mapThumb = if (cfgSnap.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA && gpsSnap.hasFix) {
+            val needsMap = (cfgSnap.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA ||
+                cfgSnap.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) && gpsSnap.hasFix
+            val mapThumb = if (needsMap) {
                 SatelliteMapThumbnailProvider.getOrFetchBlocking(
                     this@GalleryGpsEditorActivity,
                     gpsSnap.latitude,
@@ -968,6 +1044,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
             } else {
                 null
             }
+            val resolvedWeather = resolveGalleryWeather(cfgSnap, gpsSnap, targetMillis)
             val rendered = WatermarkRenderer.renderOntoBitmap(
                 source = base,
                 config = cfgSnap,
@@ -977,9 +1054,14 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 forceOpaqueBackground = false,
                 replaceExistingWatermark = shouldReplace,
                 oldGpsForRemoval = gpsSnap,
-                mapThumbnailBitmap = mapThumb
+                mapThumbnailBitmap = mapThumb,
+                weather = resolvedWeather,
+                oldWeatherForRemoval = workingWeather
             )
             withContext(Dispatchers.Main) {
+                if (resolvedWeather != null && resolvedWeather.hasData) {
+                    workingWeather = resolvedWeather
+                }
                 val old = currentRenderedPreview
                 currentRenderedPreview = rendered
                 binding.ivGalleryWatermarkedPreview.setImageBitmap(rendered)
@@ -1037,6 +1119,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                         fallbackConfig = exportCfg
                     )
                 } else null
+                val exportWeather = resolveGalleryWeather(exportCfg, exportGps, displayedMillis)
 
                 val savedPair = if (vidCtx != null) {
                     val keepMovingTimeline = !hasUserChangedLocationInEditor && vidCtx.gpsTimeline.isNotEmpty()
@@ -1047,7 +1130,8 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                         is24HourFormat = exportCfg.is24HourFormat,
                         dateFormatPattern = exportCfg.dateFormatPattern,
                         editedGps = exportGps,
-                        preserveGpsTimeline = keepMovingTimeline
+                        preserveGpsTimeline = keepMovingTimeline,
+                        editedWeather = exportWeather
                     ) { progress ->
                         val pct = (progress * 100f).toInt().coerceIn(0, 100)
                         runOnUiThread {
@@ -1063,7 +1147,8 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                         gps = exportGps,
                         captureDeviceMillis = displayedMillis,
                         replaceExistingWatermark = isAlreadyWatermarkedShamailVid,
-                        oldGpsForRemoval = exportGps
+                        oldGpsForRemoval = exportGps,
+                        weatherSnapshot = exportWeather
                     ) { progress ->
                         val pct = (progress * 100f).toInt().coerceIn(0, 100)
                         runOnUiThread {
@@ -1115,6 +1200,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
         val hasCustomOverrides = origExif == null || coordMoved || timeChanged || exportGps.locationSource != LocationSource.LIVE_GPS
 
         lifecycleScope.launch(Dispatchers.IO) {
+            val exportWeather = resolveGalleryWeather(exportCfg, exportGps, displayedMillis)
             val fullResBitmap = PhotoStorageManager.decodeGalleryUriBitmap(
                 context = this@GalleryGpsEditorActivity,
                 sourceUri = sourceUri,
@@ -1129,7 +1215,8 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                     captureDeviceMillis = exportMillis,
                     isGalleryImport = true,
                     hasCustomOverrides = hasCustomOverrides,
-                    originalSourceExif = origExif
+                    originalSourceExif = origExif,
+                    weatherSnapshot = exportWeather
                 )
                 fullResBitmap.recycle()
                 uri

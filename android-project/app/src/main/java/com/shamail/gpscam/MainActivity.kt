@@ -50,12 +50,15 @@ import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
 import com.shamail.gpscam.data.WatermarkConfig
+import com.shamail.gpscam.data.WatermarkStyle
+import com.shamail.gpscam.data.WeatherSnapshot
 import com.shamail.gpscam.databinding.ActivityMainBinding
 import com.shamail.gpscam.location.LocationHelper
 import com.shamail.gpscam.metadata.PhotoMetadataEngine
 import com.shamail.gpscam.storage.PhotoStorageManager
 import com.shamail.gpscam.ui.DateTimeEditorSheet
 import com.shamail.gpscam.watermark.WatermarkRenderer
+import com.shamail.gpscam.weather.OpenMeteoWeatherProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,6 +75,7 @@ class MainActivity : AppCompatActivity() {
 
     private var watermarkConfig = WatermarkConfig()
     private var gpsSnapshot = GpsSnapshot()
+    private var latestWeatherSnapshot: WeatherSnapshot? = null
     private var cachedLogoBitmap: Bitmap? = null
 
     private var cameraProvider: ProcessCameraProvider? = null
@@ -194,6 +198,7 @@ class MainActivity : AppCompatActivity() {
                 val offsetMs = (SystemClock.elapsedRealtime() - recordingStartElapsedMs).coerceAtLeast(0L)
                 appendRecordingGpsKeyframe(offsetMs, updatedGps.copy())
             }
+            maybeFetchPremiumWeatherAsync(updatedGps)
             refreshWatermarkAndHeader()
         }
 
@@ -256,6 +261,9 @@ class MainActivity : AppCompatActivity() {
                 putExtra("gps_has_fix", gpsSnapshot.hasFix)
                 putExtra("gps_lat", gpsSnapshot.latitude)
                 putExtra("gps_lon", gpsSnapshot.longitude)
+                putExtra("gps_has_alt", gpsSnapshot.hasAltitude)
+                putExtra("gps_alt", gpsSnapshot.altitudeMeters)
+                putExtra("gps_is_msl", gpsSnapshot.isMslAltitude)
                 putExtra("gps_city", gpsSnapshot.city)
                 putExtra("gps_district", gpsSnapshot.district)
                 putExtra("gps_province", gpsSnapshot.province)
@@ -402,7 +410,25 @@ class MainActivity : AppCompatActivity() {
         }
         applyRoleRestrictions()
         updateTimestampButtonBadge()
+        maybeFetchPremiumWeatherAsync(gpsSnapshot)
         refreshWatermarkAndHeader()
+    }
+
+    private fun maybeFetchPremiumWeatherAsync(gps: GpsSnapshot) {
+        if (watermarkConfig.watermarkStyle != WatermarkStyle.GPS_CAM_PREMIUM || !gps.hasFix) {
+            return
+        }
+        val cached = OpenMeteoWeatherProvider.getCachedCurrent(gps.latitude, gps.longitude)
+        if (cached != null && cached.hasData) {
+            latestWeatherSnapshot = cached
+            return
+        }
+        OpenMeteoWeatherProvider.fetchCurrentAsync(this, gps.latitude, gps.longitude) { fetched ->
+            if (fetched != null && fetched.hasData) {
+                latestWeatherSnapshot = fetched
+                refreshWatermarkAndHeader()
+            }
+        }
     }
 
     private fun updateTimestampButtonBadge() {
@@ -410,11 +436,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshWatermarkAndHeader() {
+        val activeWeather = if (watermarkConfig.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            latestWeatherSnapshot
+        } else {
+            null
+        }
         binding.watermarkPreview.updateState(
             newConfig = watermarkConfig,
             newGps = gpsSnapshot,
             newLogo = cachedLogoBitmap,
-            currentMillis = System.currentTimeMillis()
+            currentMillis = System.currentTimeMillis(),
+            newWeather = activeWeather
         )
 
         binding.tvGpsStatus.text = when {
@@ -923,6 +955,11 @@ class MainActivity : AppCompatActivity() {
         val captureMomentMillis = PhotoMetadataEngine.normalizeToSecondMillis(System.currentTimeMillis())
         val capturedConfig = effectiveConfigForRole(watermarkConfig.copy())
         val capturedGps = gpsSnapshot.copy()
+        val capturedWeather = if (capturedConfig.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            latestWeatherSnapshot?.takeIf { it.hasData }
+        } else {
+            null
+        }
         val isFront = lensFacing == CameraSelector.LENS_FACING_FRONT
 
         val rawTempFile = File(cacheDir, "raw_capture_$captureMomentMillis.jpg")
@@ -965,7 +1002,8 @@ class MainActivity : AppCompatActivity() {
                                         config = capturedConfig,
                                         gps = capturedGps,
                                         captureDeviceMillis = captureMomentMillis,
-                                        originalSourceExif = rawSourceExif
+                                        originalSourceExif = rawSourceExif,
+                                        weatherSnapshot = capturedWeather
                                     )
                                 }
                                 oriented.recycle()
@@ -985,6 +1023,9 @@ class MainActivity : AppCompatActivity() {
                                     putExtra("gps_has_fix", capturedGps.hasFix)
                                     putExtra("gps_lat", capturedGps.latitude)
                                     putExtra("gps_lon", capturedGps.longitude)
+                                    putExtra("gps_has_alt", capturedGps.hasAltitude)
+                                    putExtra("gps_alt", capturedGps.altitudeMeters)
+                                    putExtra("gps_is_msl", capturedGps.isMslAltitude)
                                     putExtra("gps_acc", capturedGps.accuracyMeters)
                                     putExtra("gps_time", capturedGps.gpsTimestampMillis)
                                     putExtra("gps_city", capturedGps.city)
@@ -993,6 +1034,9 @@ class MainActivity : AppCompatActivity() {
                                     putExtra("gps_country", capturedGps.country)
                                     putExtra("gps_street", capturedGps.streetAddress)
                                     putExtra("gps_offline", capturedGps.isOfflineAddress)
+                                    if (capturedWeather != null && capturedWeather.hasData) {
+                                        putExtra("weather_json", OpenMeteoWeatherProvider.weatherToJson(capturedWeather).toString())
+                                    }
                                 }
                                 postCaptureEditLauncher.launch(editIntent)
                             } else if (!capturedConfig.openEditorAfterCapture && directSavedUri != null) {
@@ -1045,6 +1089,11 @@ class MainActivity : AppCompatActivity() {
         val captureMomentMillis = System.currentTimeMillis()
         val capturedConfig = effectiveConfigForRole(watermarkConfig.copy())
         val capturedGps = gpsSnapshot.copy()
+        val capturedWeather = if (capturedConfig.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            latestWeatherSnapshot?.takeIf { it.hasData }
+        } else {
+            null
+        }
         val rawTempVid = File(cacheDir, "raw_video_$captureMomentMillis.mp4")
 
         val outputOptions = FileOutputOptions.Builder(rawTempVid).build()
@@ -1110,6 +1159,9 @@ class MainActivity : AppCompatActivity() {
                             putExtra("gps_has_fix", startGps.hasFix)
                             putExtra("gps_lat", startGps.latitude)
                             putExtra("gps_lon", startGps.longitude)
+                            putExtra("gps_has_alt", startGps.hasAltitude)
+                            putExtra("gps_alt", startGps.altitudeMeters)
+                            putExtra("gps_is_msl", startGps.isMslAltitude)
                             putExtra("gps_acc", startGps.accuracyMeters)
                             putExtra("gps_time", startGps.gpsTimestampMillis)
                             putExtra("gps_city", startGps.city)
@@ -1119,6 +1171,9 @@ class MainActivity : AppCompatActivity() {
                             putExtra("gps_street", startGps.streetAddress)
                             putExtra("gps_offline", startGps.isOfflineAddress)
                             putExtra("gps_timeline_json", PhotoStorageManager.gpsTimelineToJsonString(timelineSnapshot))
+                            if (capturedWeather != null && capturedWeather.hasData) {
+                                putExtra("weather_json", OpenMeteoWeatherProvider.weatherToJson(capturedWeather).toString())
+                            }
                         }
                         postCaptureEditLauncher.launch(editIntent)
                     } else {
@@ -1136,7 +1191,8 @@ class MainActivity : AppCompatActivity() {
                                     gps = startGps,
                                     gpsTimeline = timelineSnapshot,
                                     captureDeviceMillis = captureMomentMillis,
-                                    replaceExistingWatermark = false
+                                    replaceExistingWatermark = false,
+                                    weatherSnapshot = capturedWeather
                                 ) { progress ->
                                     val pct = (progress * 100f).toInt().coerceIn(0, 100)
                                     runOnUiThread {

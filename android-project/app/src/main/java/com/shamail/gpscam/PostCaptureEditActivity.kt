@@ -20,6 +20,7 @@ import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
 import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkStyle
+import com.shamail.gpscam.data.WeatherSnapshot
 import com.shamail.gpscam.databinding.ActivityPostCaptureEditBinding
 import com.shamail.gpscam.location.LocationInputResolver
 import com.shamail.gpscam.metadata.PhotoMetadataEngine
@@ -27,14 +28,17 @@ import com.shamail.gpscam.storage.PhotoStorageManager
 import com.shamail.gpscam.ui.SequentialDateTimePicker
 import com.shamail.gpscam.watermark.SatelliteMapThumbnailProvider
 import com.shamail.gpscam.watermark.WatermarkRenderer
+import com.shamail.gpscam.weather.OpenMeteoWeatherProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.max
 
 class PostCaptureEditActivity : AppCompatActivity() {
@@ -45,6 +49,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
     private var workingConfig = WatermarkConfig()
     private var workingGps = GpsSnapshot()
     private var originalCaptureGps = GpsSnapshot()
+    private var workingWeather: WeatherSnapshot? = null
     private var gpsTimeline: List<VideoGpsKeyframe> = emptyList()
     private var hasCustomLocationOverride: Boolean = false
     private var initialTitleInput: String = ""
@@ -81,11 +86,15 @@ class PostCaptureEditActivity : AppCompatActivity() {
             val wasBookmark = data.getBooleanExtra("picked_was_saved_bookmark", false)
 
             hasCustomLocationOverride = true
+            workingWeather = null
             workingGps = workingGps.copy(
                 hasFix = true,
                 latitude = lat,
                 longitude = lon,
                 accuracyMeters = 0f,
+                altitudeMeters = 0.0,
+                hasAltitude = false,
+                isMslAltitude = false,
                 city = title,
                 district = "",
                 province = "",
@@ -149,6 +158,9 @@ class PostCaptureEditActivity : AppCompatActivity() {
             latitude = intent.getDoubleExtra("gps_lat", 0.0),
             longitude = intent.getDoubleExtra("gps_lon", 0.0),
             accuracyMeters = intent.getFloatExtra("gps_acc", 0f),
+            altitudeMeters = intent.getDoubleExtra("gps_alt", 0.0),
+            hasAltitude = intent.getBooleanExtra("gps_has_alt", false),
+            isMslAltitude = intent.getBooleanExtra("gps_is_msl", false),
             gpsTimestampMillis = intent.getLongExtra("gps_time", captureMomentMillis),
             city = intent.getStringExtra("gps_city").orEmpty(),
             district = intent.getStringExtra("gps_district").orEmpty(),
@@ -158,6 +170,9 @@ class PostCaptureEditActivity : AppCompatActivity() {
             isOfflineAddress = intent.getBooleanExtra("gps_offline", false)
         )
         originalCaptureGps = workingGps.copy()
+        workingWeather = intent.getStringExtra("weather_json")?.let { raw ->
+            runCatching { OpenMeteoWeatherProvider.jsonToWeather(JSONObject(raw)) }.getOrNull()
+        }?.takeIf { it.hasData }
         gpsTimeline = PhotoStorageManager.jsonStringToGpsTimeline(intent.getStringExtra("gps_timeline_json"))
         hasCustomLocationOverride = false
 
@@ -319,6 +334,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
                         .setItems(labels) { _, which ->
                             val picked = items[which]
                             hasCustomLocationOverride = true
+                            workingWeather = null
                             workingGps = picked.toGpsSnapshot()
                             binding.etPostLocationTitle.setText(picked.locationTitle)
                             binding.etPostStreetAddress.setText(picked.fullAddress)
@@ -388,11 +404,15 @@ class PostCaptureEditActivity : AppCompatActivity() {
             binding.btnPostLookupLocation.isEnabled = true
             if (resolved != null) {
                 hasCustomLocationOverride = true
+                workingWeather = null
                 workingGps = workingGps.copy(
                     hasFix = true,
                     latitude = resolved.latitude,
                     longitude = resolved.longitude,
                     accuracyMeters = 0f,
+                    altitudeMeters = 0.0,
+                    hasAltitude = false,
+                    isMslAltitude = false,
                     city = resolved.city.ifBlank { resolved.locationTitle },
                     district = resolved.district,
                     province = resolved.province,
@@ -438,11 +458,22 @@ class PostCaptureEditActivity : AppCompatActivity() {
             hasCustomLocationOverride = true
         }
 
+        val nextLat = latVal ?: workingGps.latitude
+        val nextLon = lonVal ?: workingGps.longitude
+        val coordsChanged = abs(nextLat - workingGps.latitude) > 0.0001 ||
+            abs(nextLon - workingGps.longitude) > 0.0001
+        if (coordsChanged) {
+            workingWeather = null
+        }
+
         val hasCoords = latVal != null && lonVal != null
         workingGps = workingGps.copy(
             hasFix = workingGps.hasFix || hasCoords || headline.isNotEmpty() || street.isNotEmpty(),
-            latitude = latVal ?: workingGps.latitude,
-            longitude = lonVal ?: workingGps.longitude,
+            latitude = nextLat,
+            longitude = nextLon,
+            altitudeMeters = if (coordsChanged) 0.0 else workingGps.altitudeMeters,
+            hasAltitude = if (coordsChanged) false else workingGps.hasAltitude,
+            isMslAltitude = if (coordsChanged) false else workingGps.isMslAltitude,
             city = if (headline.isNotEmpty()) headline else workingGps.city,
             district = if (headline.isNotEmpty()) "" else workingGps.district,
             province = if (headline.isNotEmpty()) "" else workingGps.province,
@@ -503,6 +534,34 @@ class PostCaptureEditActivity : AppCompatActivity() {
         }
     }
 
+    private fun resolveWeatherForState(
+        cfg: WatermarkConfig,
+        gps: GpsSnapshot,
+        targetMillis: Long
+    ): WeatherSnapshot? {
+        if (cfg.watermarkStyle != WatermarkStyle.GPS_CAM_PREMIUM) return null
+        if (!gps.hasFix) {
+            return WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+        }
+        val isNearNow = abs(System.currentTimeMillis() - targetMillis) <= 3_600_000L
+        val existing = workingWeather
+        if (isNearNow &&
+            existing != null &&
+            existing.hasData &&
+            !existing.isHistorical &&
+            abs(existing.latitude - gps.latitude) < 0.01 &&
+            abs(existing.longitude - gps.longitude) < 0.01
+        ) {
+            return existing
+        }
+        return if (isNearNow) {
+            OpenMeteoWeatherProvider.getOrFetchCurrentBlocking(this, gps.latitude, gps.longitude)
+                ?: WeatherSnapshot(hasData = false, statusLabel = "Weather Unavailable")
+        } else {
+            OpenMeteoWeatherProvider.getOrFetchHistoricalBlocking(this, gps.latitude, gps.longitude, targetMillis)
+        }
+    }
+
     private fun renderWatermarkedPreview() {
         val base = previewBaseBitmap ?: return
         val stampStr = workingConfig.formatTimestamp(workingGps, captureMomentMillis)
@@ -519,25 +578,38 @@ class PostCaptureEditActivity : AppCompatActivity() {
             binding.btnPostPlayVideo.visibility = View.VISIBLE
         }
 
+        val cfgSnap = workingConfig.copy()
+        val gpsSnap = workingGps.copy()
+        val targetMillis = PhotoMetadataEngine.normalizeToSecondMillis(
+            cfgSnap.resolveTimestampMillis(gpsSnap, captureMomentMillis)
+        )
+
         lifecycleScope.launch(Dispatchers.Default) {
-            val mapThumb = if (workingConfig.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA && workingGps.hasFix) {
+            val needsMap = (cfgSnap.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA ||
+                cfgSnap.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) && gpsSnap.hasFix
+            val mapThumb = if (needsMap) {
                 SatelliteMapThumbnailProvider.getOrFetchBlocking(
                     this@PostCaptureEditActivity,
-                    workingGps.latitude,
-                    workingGps.longitude
+                    gpsSnap.latitude,
+                    gpsSnap.longitude
                 )
             } else {
                 null
             }
+            val resolvedWeather = resolveWeatherForState(cfgSnap, gpsSnap, targetMillis)
             val rendered = WatermarkRenderer.renderOntoBitmap(
                 source = base,
-                config = workingConfig,
-                gps = workingGps,
+                config = cfgSnap,
+                gps = gpsSnap,
                 logoBitmap = logoBitmap,
                 captureMillis = captureMomentMillis,
-                mapThumbnailBitmap = mapThumb
+                mapThumbnailBitmap = mapThumb,
+                weather = resolvedWeather
             )
             withContext(Dispatchers.Main) {
+                if (resolvedWeather != null && resolvedWeather.hasData) {
+                    workingWeather = resolvedWeather
+                }
                 val old = currentPreviewWatermarked
                 currentPreviewWatermarked = rendered
                 binding.ivCapturedPreview.setImageBitmap(rendered)
@@ -577,6 +649,9 @@ class PostCaptureEditActivity : AppCompatActivity() {
         val finalConfig = workingConfig.copy()
         val finalGps = workingGps.copy()
         val capturedOriginalGps = originalCaptureGps.copy()
+        val targetMillis = PhotoMetadataEngine.normalizeToSecondMillis(
+            finalConfig.resolveTimestampMillis(finalGps, captureMomentMillis)
+        )
 
         if (isVideoMode) {
             if (binding.vvPostVideo.isPlaying) {
@@ -590,6 +665,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
             val finalTimeline = if (hasCustomLocationOverride) emptyList() else gpsTimeline
 
             lifecycleScope.launch(Dispatchers.IO) {
+                val finalWeather = resolveWeatherForState(finalConfig, finalGps, targetMillis)
                 val savedPair = try {
                     PhotoStorageManager.processAndSaveWatermarkedVideo(
                         context = this@PostCaptureEditActivity,
@@ -598,7 +674,8 @@ class PostCaptureEditActivity : AppCompatActivity() {
                         gps = finalGps,
                         gpsTimeline = finalTimeline,
                         captureDeviceMillis = captureMomentMillis,
-                        replaceExistingWatermark = false
+                        replaceExistingWatermark = false,
+                        weatherSnapshot = finalWeather
                     ) { progress ->
                         val pct = (progress * 100f).toInt().coerceIn(0, 100)
                         runOnUiThread {
@@ -640,6 +717,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
             finalGps.streetAddress != capturedOriginalGps.streetAddress
 
         lifecycleScope.launch(Dispatchers.IO) {
+            val finalWeather = resolveWeatherForState(finalConfig, finalGps, targetMillis)
             val fullResBitmap = BitmapFactory.decodeFile(file.absolutePath)
             val savedUri = if (fullResBitmap != null) {
                 val uri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
@@ -650,7 +728,8 @@ class PostCaptureEditActivity : AppCompatActivity() {
                     captureDeviceMillis = captureMomentMillis,
                     isGalleryImport = false,
                     hasCustomOverrides = hasCustomLocation,
-                    originalCaptureGps = capturedOriginalGps
+                    originalCaptureGps = capturedOriginalGps,
+                    weatherSnapshot = finalWeather
                 )
                 fullResBitmap.recycle()
                 uri

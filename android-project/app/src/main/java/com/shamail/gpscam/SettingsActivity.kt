@@ -11,11 +11,13 @@ import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import com.shamail.gpscam.data.AltitudeUnit
 import com.shamail.gpscam.data.AppPreferences
 import com.shamail.gpscam.data.AuthManager
 import com.shamail.gpscam.data.CoordFormat
 import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.ResolutionPreset
+import com.shamail.gpscam.data.TemperatureUnit
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkPosition
@@ -52,6 +54,8 @@ class SettingsActivity : AppCompatActivity() {
         longitude = 74.358749,
         accuracyMeters = 3.8f,
         altitudeMeters = 217.0,
+        hasAltitude = true,
+        isMslAltitude = true,
         gpsTimestampMillis = System.currentTimeMillis(),
         city = "Lahore",
         district = "Lahore District",
@@ -141,7 +145,24 @@ class SettingsActivity : AppCompatActivity() {
 
         when (config.watermarkStyle) {
             WatermarkStyle.GPS_MAP_CAMERA -> binding.rbStyleGpsMapCamera.isChecked = true
+            WatermarkStyle.GPS_CAM_PREMIUM -> binding.rbStyleGpsCamPremium.isChecked = true
             else -> binding.rbStyleClassic.isChecked = true
+        }
+
+        // Category G: GPS Cam Premium Customization
+        binding.switchPremiumBottomMsgEnabled.isChecked = config.premiumBottomMessageEnabled
+        binding.etPremiumBottomMsg.setText(config.premiumBottomMessage)
+        binding.switchPremiumShowWeather.isChecked = config.premiumShowWeather
+        binding.switchPremiumShowHumidity.isChecked = config.premiumShowHumidity
+        binding.switchPremiumShowWindSpeed.isChecked = config.premiumShowWindSpeed
+        binding.switchPremiumShowAltitude.isChecked = config.premiumShowAltitude
+        when (config.premiumTemperatureUnit) {
+            TemperatureUnit.FAHRENHEIT -> binding.rbTempFahrenheit.isChecked = true
+            TemperatureUnit.CELSIUS -> binding.rbTempCelsius.isChecked = true
+        }
+        when (config.premiumAltitudeUnit) {
+            AltitudeUnit.FEET -> binding.rbAltFeet.isChecked = true
+            AltitudeUnit.METRES -> binding.rbAltMetres.isChecked = true
         }
 
         when (config.textColor) {
@@ -302,9 +323,100 @@ class SettingsActivity : AppCompatActivity() {
         binding.rgWatermarkStyle.setOnCheckedChangeListener { _, checkedId ->
             val style = when (checkedId) {
                 R.id.rbStyleGpsMapCamera -> WatermarkStyle.GPS_MAP_CAMERA
+                R.id.rbStyleGpsCamPremium -> WatermarkStyle.GPS_CAM_PREMIUM
                 else -> WatermarkStyle.CLASSIC_CARD
             }
             config = config.copy(watermarkStyle = style)
+            prefs.saveConfig(config)
+            refreshPreview()
+        }
+
+        // Category G: GPS Cam Premium Customization listeners
+        binding.switchPremiumBottomMsgEnabled.setOnCheckedChangeListener { _, isChecked ->
+            config = config.copy(premiumBottomMessageEnabled = isChecked)
+            prefs.saveConfig(config)
+            refreshPreview()
+        }
+
+        binding.etPremiumBottomMsg.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val msg = s?.toString()?.trim().orEmpty().ifBlank {
+                    WatermarkConfig.DEFAULT_PREMIUM_BOTTOM_MESSAGE
+                }
+                config = config.copy(premiumBottomMessage = msg)
+                refreshPreview()
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        binding.btnSavePremiumBottomMsg.setOnClickListener {
+            val cleaned = binding.etPremiumBottomMsg.text?.toString()?.trim().orEmpty().ifBlank {
+                WatermarkConfig.DEFAULT_PREMIUM_BOTTOM_MESSAGE
+            }
+            if (binding.etPremiumBottomMsg.text?.toString() != cleaned) {
+                binding.etPremiumBottomMsg.setText(cleaned)
+            }
+            config = config.copy(premiumBottomMessage = cleaned)
+            prefs.saveConfig(config)
+            refreshPreview()
+            Toast.makeText(this, "Bottom message saved", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnResetPremiumBottomMsg.setOnClickListener {
+            config = config.copy(
+                premiumBottomMessageEnabled = true,
+                premiumBottomMessage = WatermarkConfig.DEFAULT_PREMIUM_BOTTOM_MESSAGE
+            )
+            binding.switchPremiumBottomMsgEnabled.isChecked = true
+            binding.etPremiumBottomMsg.setText(WatermarkConfig.DEFAULT_PREMIUM_BOTTOM_MESSAGE)
+            prefs.saveConfig(config)
+            refreshPreview()
+            Toast.makeText(this, "Restored default bottom message", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.switchPremiumShowWeather.setOnCheckedChangeListener { _, isChecked ->
+            config = config.copy(premiumShowWeather = isChecked)
+            prefs.saveConfig(config)
+            refreshPreview()
+        }
+
+        binding.switchPremiumShowHumidity.setOnCheckedChangeListener { _, isChecked ->
+            config = config.copy(premiumShowHumidity = isChecked)
+            prefs.saveConfig(config)
+            refreshPreview()
+        }
+
+        binding.switchPremiumShowWindSpeed.setOnCheckedChangeListener { _, isChecked ->
+            config = config.copy(premiumShowWindSpeed = isChecked)
+            prefs.saveConfig(config)
+            refreshPreview()
+        }
+
+        binding.switchPremiumShowAltitude.setOnCheckedChangeListener { _, isChecked ->
+            config = config.copy(premiumShowAltitude = isChecked)
+            prefs.saveConfig(config)
+            refreshPreview()
+        }
+
+        binding.rgPremiumTempUnit.setOnCheckedChangeListener { _, checkedId ->
+            val unit = if (checkedId == R.id.rbTempFahrenheit) {
+                TemperatureUnit.FAHRENHEIT
+            } else {
+                TemperatureUnit.CELSIUS
+            }
+            config = config.copy(premiumTemperatureUnit = unit)
+            prefs.saveConfig(config)
+            refreshPreview()
+        }
+
+        binding.rgPremiumAltUnit.setOnCheckedChangeListener { _, checkedId ->
+            val unit = if (checkedId == R.id.rbAltFeet) {
+                AltitudeUnit.FEET
+            } else {
+                AltitudeUnit.METRES
+            }
+            config = config.copy(premiumAltitudeUnit = unit)
             prefs.saveConfig(config)
             refreshPreview()
         }

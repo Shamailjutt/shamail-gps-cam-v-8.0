@@ -106,13 +106,40 @@ class LocationHelper(
     }
 
     private fun handleNewLocation(location: Location) {
-        // Prefer more recent or markedly more accurate fixes
+        val useMsl = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            runCatching { location.hasMslAltitude() }.getOrDefault(false)
+        val hasAlt = useMsl || location.hasAltitude()
+        val resolvedAlt = when {
+            useMsl -> location.mslAltitudeMeters
+            location.hasAltitude() -> location.altitude
+            else -> 0.0
+        }
+        val validAlt = hasAlt && resolvedAlt.isFinite()
+
+        // Preserve recent altitude only if same spot within 15s and current provider omitted altitude
+        val keepPrevAlt = !validAlt &&
+            currentSnapshot.hasAltitude &&
+            currentSnapshot.hasFix &&
+            abs(location.latitude - currentSnapshot.latitude) < 0.0005 &&
+            abs(location.longitude - currentSnapshot.longitude) < 0.0005 &&
+            abs(location.time - currentSnapshot.gpsTimestampMillis) < 15_000L
+
         currentSnapshot = currentSnapshot.copy(
             hasFix = true,
             latitude = location.latitude,
             longitude = location.longitude,
             accuracyMeters = location.accuracy,
-            altitudeMeters = location.altitude,
+            altitudeMeters = when {
+                validAlt -> resolvedAlt
+                keepPrevAlt -> currentSnapshot.altitudeMeters
+                else -> 0.0
+            },
+            hasAltitude = validAlt || keepPrevAlt,
+            isMslAltitude = when {
+                validAlt -> useMsl
+                keepPrevAlt -> currentSnapshot.isMslAltitude
+                else -> false
+            },
             gpsTimestampMillis = location.time
         )
         onUpdate(currentSnapshot)

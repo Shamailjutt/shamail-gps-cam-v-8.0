@@ -29,6 +29,7 @@ import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkPosition
 import com.shamail.gpscam.data.WatermarkSize
 import com.shamail.gpscam.data.WatermarkStyle
+import com.shamail.gpscam.data.WeatherSnapshot
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -117,6 +118,7 @@ object WatermarkRenderer {
 
     fun loadLogoBitmap(context: Context, config: WatermarkConfig): Bitmap? {
         ensureMapCameraLogoLoaded(context)
+        GpsCamPremiumRenderer.ensureLogoLoaded(context)
         if (!assetUrduChecked) {
             assetUrduChecked = true
             val candidates = listOf(
@@ -215,7 +217,9 @@ object WatermarkRenderer {
         @Suppress("UNUSED_PARAMETER") forceOpaqueBackground: Boolean = false,
         replaceExistingWatermark: Boolean = false,
         oldGpsForRemoval: GpsSnapshot? = null,
-        mapThumbnailBitmap: Bitmap? = null
+        mapThumbnailBitmap: Bitmap? = null,
+        weather: WeatherSnapshot? = null,
+        oldWeatherForRemoval: WeatherSnapshot? = null
     ): Bitmap {
         val output = source.copy(Bitmap.Config.ARGB_8888, true)
         if (!config.showWatermark) {
@@ -226,7 +230,8 @@ object WatermarkRenderer {
                 target = output,
                 config = config,
                 oldGps = oldGpsForRemoval ?: gps,
-                nowMillis = captureMillis
+                nowMillis = captureMillis,
+                oldWeather = oldWeatherForRemoval ?: weather
             )
         }
         val canvas = Canvas(output)
@@ -240,7 +245,8 @@ object WatermarkRenderer {
             nowMillis = captureMillis,
             anchorToBottom = true,
             forceOpaqueBackground = false,
-            mapThumbnailBitmap = mapThumbnailBitmap
+            mapThumbnailBitmap = mapThumbnailBitmap,
+            weather = weather
         )
         return output
     }
@@ -280,12 +286,57 @@ object WatermarkRenderer {
         gps: GpsSnapshot,
         logoBitmap: Bitmap?,
         captureMillis: Long,
-        mapThumbnailBitmap: Bitmap? = null
+        mapThumbnailBitmap: Bitmap? = null,
+        weather: WeatherSnapshot? = null
     ): VideoWatermarkStrip? {
         if (!config.showWatermark || videoWidth < 64 || videoHeight < 64) return null
 
         val wF = videoWidth.toFloat()
         val hF = videoHeight.toFloat()
+
+        if (config.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            val measured = GpsCamPremiumRenderer.measure(
+                containerWidth = wF,
+                containerHeight = hF,
+                config = config,
+                gps = gps,
+                weather = weather,
+                nowMillis = captureMillis,
+                anchorToBottom = true
+            )
+            val cardRect = measured.cardRect
+            val stripTop = (cardRect.top - 6f).toInt().coerceIn(0, videoHeight - 2)
+            val stripHeight = (videoHeight - stripTop).coerceAtLeast(2)
+
+            val stripBitmap = Bitmap.createBitmap(videoWidth, stripHeight, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(stripBitmap)
+            canvas.save()
+            canvas.translate(0f, -stripTop.toFloat())
+            GpsCamPremiumRenderer.draw(
+                canvas = canvas,
+                measured = measured,
+                config = config,
+                gps = gps,
+                mapThumbnailBitmap = mapThumbnailBitmap
+            )
+            canvas.restore()
+
+            val cardNorm = RectF(
+                cardRect.left / wF,
+                cardRect.top / hF,
+                cardRect.right / wF,
+                cardRect.bottom / hF
+            )
+            return VideoWatermarkStrip(
+                stripBitmap = stripBitmap,
+                stripTopFraction = stripTop.toFloat() / hF,
+                stripHeightFraction = stripHeight.toFloat() / hF,
+                cardNormRect = cardNorm,
+                logoNormRect = null,
+                cornerRadiusNormX = measured.cornerRadius / wF,
+                cornerRadiusNormY = measured.cornerRadius / hF
+            )
+        }
 
         if (config.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA) {
             val measured = measureGpsMapCameraLayout(
@@ -399,9 +450,33 @@ object WatermarkRenderer {
         nowMillis: Long = System.currentTimeMillis(),
         anchorToBottom: Boolean = true,
         @Suppress("UNUSED_PARAMETER") forceOpaqueBackground: Boolean = false,
-        mapThumbnailBitmap: Bitmap? = null
+        mapThumbnailBitmap: Bitmap? = null,
+        weather: WeatherSnapshot? = null
     ): Float {
         if (!config.showWatermark || containerWidth <= 10f) return 0f
+
+        if (config.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            val measured = GpsCamPremiumRenderer.measure(
+                containerWidth = containerWidth,
+                containerHeight = containerHeight,
+                config = config,
+                gps = gps,
+                weather = weather,
+                nowMillis = nowMillis,
+                anchorToBottom = anchorToBottom
+            )
+            if (canvas == null) {
+                return measured.totalVisualHeight + if (anchorToBottom) measured.outerMargin * 2f else 0f
+            }
+            GpsCamPremiumRenderer.draw(
+                canvas = canvas,
+                measured = measured,
+                config = config,
+                gps = gps,
+                mapThumbnailBitmap = mapThumbnailBitmap
+            )
+            return measured.totalVisualHeight
+        }
 
         if (config.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA) {
             val measured = measureGpsMapCameraLayout(
@@ -1292,7 +1367,7 @@ object WatermarkRenderer {
         canvas.drawRoundRect(mapRect, cornerRadius, cornerRadius, borderPaint)
     }
 
-    private fun drawRedLocationPin(
+    internal fun drawRedLocationPin(
         canvas: Canvas,
         cx: Float,
         tipY: Float,
@@ -1356,7 +1431,8 @@ object WatermarkRenderer {
         target: Bitmap,
         config: WatermarkConfig,
         oldGps: GpsSnapshot,
-        nowMillis: Long
+        nowMillis: Long,
+        oldWeather: WeatherSnapshot? = null
     ) {
         val w = target.width
         val h = target.height
@@ -1368,7 +1444,22 @@ object WatermarkRenderer {
         val unit: Float
         val outerMargin: Float
 
-        if (config.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA) {
+        if (config.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
+            val oldMeasured = GpsCamPremiumRenderer.measure(
+                containerWidth = w.toFloat(),
+                containerHeight = h.toFloat(),
+                config = config,
+                gps = oldGps,
+                weather = oldWeather,
+                nowMillis = nowMillis,
+                anchorToBottom = true
+            )
+            oldCardRect = RectF(oldMeasured.cardRect)
+            oldLogoRect = null
+            oldCornerRadius = oldMeasured.cornerRadius
+            unit = oldMeasured.unit
+            outerMargin = oldMeasured.outerMargin
+        } else if (config.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA) {
             val oldMeasured = measureGpsMapCameraLayout(
                 containerWidth = w.toFloat(),
                 containerHeight = h.toFloat(),
@@ -1700,7 +1791,17 @@ object WatermarkRenderer {
         return false
     }
 
-    private fun isoToFlagEmoji(isoCode: String): String {
+    internal fun resolveCountryIso(countryCandidate: String): String? {
+        val trimmed = countryCandidate.trim()
+        if (trimmed.isEmpty()) return null
+        return if (trimmed.length == 2 && trimmed.all { it.isLetter() }) {
+            trimmed.uppercase(Locale.US)
+        } else {
+            isoCountryByName[trimmed.lowercase(Locale.US)]
+        }
+    }
+
+    internal fun isoToFlagEmoji(isoCode: String): String {
         if (isoCode.length != 2) return ""
         val first = isoCode[0].uppercaseChar()
         val second = isoCode[1].uppercaseChar()
