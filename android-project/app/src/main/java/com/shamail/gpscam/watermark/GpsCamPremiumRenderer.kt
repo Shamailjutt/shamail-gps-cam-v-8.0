@@ -833,25 +833,88 @@ object GpsCamPremiumRenderer {
                 googlePaint
             )
         } else {
-            // Honest dark placeholder when satellite tile cannot load (NEVER fake a map)
+            // Honest dark panel when satellite tile is unavailable (NEVER fake a map)
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(215, 16, 22, 34)
                 style = Paint.Style.FILL
             }
             canvas.drawRect(mapRect, bgPaint)
 
-            val msg = if (gps.hasFix) "Map\nUnavailable" else "Waiting for\nLocation"
-            val msgPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#CBD5E1")
-                textSize = (10f * unit).coerceAtLeast(6.8f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            val qrBitmap = if (hasValidCoordinates(gps)) {
+                WatermarkRenderer.getOrCreateLocationQrBitmap(gps.latitude, gps.longitude)
+            } else {
+                null
             }
-            val wInt = (mapRect.width() - (10f * unit)).toInt().coerceAtLeast(30)
-            val layout = buildCenteredLayout(msg, msgPaint, wInt, 2)
-            canvas.save()
-            canvas.translate(mapRect.centerX() - wInt / 2f, mapRect.centerY() - layout.height / 2f)
-            layout.draw(canvas)
-            canvas.restore()
+
+            if (qrBitmap != null && !qrBitmap.isRecycled) {
+                val outerPadX = (7f * unit).coerceAtLeast(4f)
+                val outerPadY = (6f * unit).coerceAtLeast(4f)
+                val captionGap = (4.5f * unit).coerceAtLeast(3f)
+                val availTextW = (mapRect.width() - outerPadX * 2f).coerceAtLeast(24f)
+
+                val captionText = "SCAN FOR LOCATION"
+                val baseCaptionSize = (8.2f * unit).coerceAtLeast(5.8f)
+                val captionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = baseCaptionSize
+                    typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                    letterSpacing = 0.03f
+                }
+                val desiredCaptionW = Layout.getDesiredWidth(captionText, captionPaint)
+                if (desiredCaptionW > availTextW && desiredCaptionW > 0f) {
+                    captionPaint.textSize = (baseCaptionSize * (availTextW / desiredCaptionW)).coerceAtLeast(5f)
+                }
+
+                val captionWInt = availTextW.toInt().coerceAtLeast(24)
+                val captionLayout = buildCenteredLayout(captionText, captionPaint, captionWInt, 2)
+
+                val maxQrW = (mapRect.width() - outerPadX * 2f).coerceAtLeast(20f)
+                val maxQrH = (mapRect.height() - outerPadY * 2f - captionLayout.height - captionGap).coerceAtLeast(20f)
+                val qrBoxSide = min(maxQrW, maxQrH)
+
+                val totalContentH = qrBoxSide + captionGap + captionLayout.height
+                val qrTop = mapRect.centerY() - totalContentH / 2f
+                val qrLeft = mapRect.centerX() - qrBoxSide / 2f
+                val qrBoxRect = RectF(qrLeft, qrTop, qrLeft + qrBoxSide, qrTop + qrBoxSide)
+
+                val qrBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRect(qrBoxRect, qrBgPaint)
+
+                val quietPad = (qrBoxSide * 0.085f).coerceAtLeast(2.5f)
+                val innerQr = RectF(
+                    qrBoxRect.left + quietPad,
+                    qrBoxRect.top + quietPad,
+                    qrBoxRect.right - quietPad,
+                    qrBoxRect.bottom - quietPad
+                )
+                val qrPaint = Paint().apply {
+                    isAntiAlias = false
+                    isFilterBitmap = false
+                }
+                canvas.drawBitmap(qrBitmap, null, innerQr, qrPaint)
+
+                val captionY = qrBoxRect.bottom + captionGap
+                canvas.save()
+                canvas.translate(mapRect.centerX() - captionWInt / 2f, captionY)
+                captionLayout.draw(canvas)
+                canvas.restore()
+            } else {
+                val msg = "Location\nUnavailable"
+                val msgPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.parseColor("#CBD5E1")
+                    textSize = (10f * unit).coerceAtLeast(6.8f)
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                }
+                val wInt = (mapRect.width() - (10f * unit)).toInt().coerceAtLeast(30)
+                val layout = buildCenteredLayout(msg, msgPaint, wInt, 2)
+                canvas.save()
+                canvas.translate(mapRect.centerX() - wInt / 2f, mapRect.centerY() - layout.height / 2f)
+                layout.draw(canvas)
+                canvas.restore()
+            }
         }
         canvas.restore()
 
