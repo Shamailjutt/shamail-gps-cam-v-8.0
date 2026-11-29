@@ -60,7 +60,7 @@ object GpsCamPremiumRenderer {
         return cachedPremiumLogoBitmap
     }
 
-    private enum class MetricKind {
+    enum class MetricKind {
         COORDINATES,
         ALTITUDE,
         WEATHER,
@@ -68,7 +68,7 @@ object GpsCamPremiumRenderer {
         WIND
     }
 
-    private data class MetricColumn(
+    data class MetricColumn(
         val kind: MetricKind,
         val rect: RectF,
         val labelLayout: StaticLayout,
