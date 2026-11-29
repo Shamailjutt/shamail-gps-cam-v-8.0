@@ -25,11 +25,9 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
-import com.shamail.gpscam.camera.CameraCapabilitiesInspector
 import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
-import com.shamail.gpscam.data.VideoQualityTier
 import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkStyle
 import com.shamail.gpscam.data.WeatherSnapshot
@@ -70,8 +68,6 @@ object VideoWatermarkProcessor {
         replaceExistingWatermark: Boolean = false,
         oldGpsForRemoval: GpsSnapshot? = null,
         weatherSnapshot: WeatherSnapshot? = null,
-        qualityTier: VideoQualityTier = config.videoQualityTier,
-        targetBitrateOverride: Int? = null,
         onProgress: ((Float) -> Unit)? = null
     ): Result {
         if (sourceFile == null && sourceUri == null) {
@@ -116,8 +112,6 @@ object VideoWatermarkProcessor {
                     replaceExistingWatermark = replaceExistingWatermark,
                     oldGpsForRemoval = oldGpsForRemoval,
                     weatherSnapshot = weatherSnapshot,
-                    qualityTier = qualityTier,
-                    targetBitrateOverride = targetBitrateOverride,
                     onProgress = onProgress
                 )
                 if (outputFile.exists() && outputFile.length() > 1024L) {
@@ -251,30 +245,13 @@ object VideoWatermarkProcessor {
         return list
     }
 
-    private fun pickBitrate(
-        w: Int,
-        h: Int,
-        frameRate: Int,
-        tier: VideoQualityTier,
-        overrideBitrate: Int?,
-        encoder: MediaCodec
-    ): Int {
-        val desired = overrideBitrate ?: CameraCapabilitiesInspector.computeVideoEncodingBitrate(
-            width = w,
-            height = h,
-            fps = frameRate,
-            tier = tier
-        )
-        val capsRange = runCatching {
-            encoder.codecInfo
-                .getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
-                ?.videoCapabilities
-                ?.bitrateRange
-        }.getOrNull()
-        return if (capsRange != null) {
-            desired.coerceIn(capsRange.lower, capsRange.upper)
-        } else {
-            desired
+    private fun pickBitrate(w: Int, h: Int): Int {
+        val pixels = w.toLong() * h.toLong()
+        return when {
+            pixels >= 3840L * 2160L -> 18_000_000
+            pixels >= 1920L * 1080L -> 10_000_000
+            pixels >= 1280L * 720L -> 6_000_000
+            else -> 4_000_000
         }
     }
 
@@ -298,8 +275,6 @@ object VideoWatermarkProcessor {
         replaceExistingWatermark: Boolean,
         oldGpsForRemoval: GpsSnapshot?,
         weatherSnapshot: WeatherSnapshot?,
-        qualityTier: VideoQualityTier,
-        targetBitrateOverride: Int?,
         onProgress: ((Float) -> Unit)?
     ) {
         val videoExtractor = MediaExtractor()
@@ -346,17 +321,9 @@ object VideoWatermarkProcessor {
 
             val enc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             encoder = enc
-            val safeBitrate = pickBitrate(
-                w = outWidth,
-                h = outHeight,
-                frameRate = frameRate,
-                tier = qualityTier,
-                overrideBitrate = targetBitrateOverride,
-                encoder = enc
-            )
             val outputFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outWidth, outHeight).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, safeBitrate)
+                setInteger(MediaFormat.KEY_BIT_RATE, pickBitrate(outWidth, outHeight))
                 setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             }

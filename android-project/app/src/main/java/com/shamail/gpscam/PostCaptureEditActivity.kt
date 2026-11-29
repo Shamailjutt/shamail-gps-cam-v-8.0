@@ -3,15 +3,12 @@ package com.shamail.gpscam
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.shamail.gpscam.data.AppPreferences
@@ -25,19 +22,14 @@ import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkStyle
 import com.shamail.gpscam.data.WeatherSnapshot
 import com.shamail.gpscam.databinding.ActivityPostCaptureEditBinding
-import com.shamail.gpscam.enhancement.ImageEnhancementConfig
-import com.shamail.gpscam.enhancement.ImageEnhancer
 import com.shamail.gpscam.location.LocationInputResolver
 import com.shamail.gpscam.metadata.PhotoMetadataEngine
 import com.shamail.gpscam.storage.PhotoStorageManager
-import com.shamail.gpscam.storage.SourceExifSnapshot
 import com.shamail.gpscam.ui.SequentialDateTimePicker
 import com.shamail.gpscam.watermark.SatelliteMapThumbnailProvider
 import com.shamail.gpscam.watermark.WatermarkRenderer
 import com.shamail.gpscam.weather.OpenMeteoWeatherProvider
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -68,13 +60,6 @@ class PostCaptureEditActivity : AppCompatActivity() {
 
     private var sourceTempFile: File? = null
     private var isVideoMode: Boolean = false
-    private var isRawCameraFile: Boolean = false
-    private var isFrontCamera: Boolean = false
-    private var rawSourceExif: SourceExifSnapshot? = null
-    private var enhancementConfig = ImageEnhancementConfig()
-    private var isEnhancementExpanded = false
-    private var isUpdatingEnhancementUi = false
-    private var previewRenderJob: Job? = null
     private var previewBaseBitmap: Bitmap? = null
     private var currentPreviewWatermarked: Bitmap? = null
     private var logoBitmap: Bitmap? = null
@@ -160,17 +145,11 @@ class PostCaptureEditActivity : AppCompatActivity() {
         }
         sourceTempFile = f
 
-        isRawCameraFile = intent.getBooleanExtra("is_raw_camera_file", false)
-        isFrontCamera = intent.getBooleanExtra("is_front_camera", false)
-
         if (isVideoMode) {
             binding.btnSaveTop.text = "Save Video"
             binding.btnPostSaveBottom.text = "Save Video"
             binding.btnPostPlayVideo.visibility = View.VISIBLE
             binding.vvPostVideo.setVideoPath(f.absolutePath)
-            binding.cardPostEnhancement.visibility = View.GONE
-        } else {
-            binding.cardPostEnhancement.visibility = View.VISIBLE
         }
 
         captureMomentMillis = intent.getLongExtra("capture_millis", System.currentTimeMillis())
@@ -400,80 +379,6 @@ class PostCaptureEditActivity : AppCompatActivity() {
             renderWatermarkedPreview()
             Toast.makeText(this, "Location applied on watermark", Toast.LENGTH_SHORT).show()
         }
-
-        if (!isVideoMode) {
-            bindEnhancementControls()
-        }
-    }
-
-    private fun bindEnhancementControls() {
-        binding.llEnhancementHeader.setOnClickListener {
-            isEnhancementExpanded = !isEnhancementExpanded
-            binding.llEnhancementSliders.visibility = if (isEnhancementExpanded) View.VISIBLE else View.GONE
-            binding.tvEnhancementToggle.text = if (isEnhancementExpanded) "Hide ▲" else "Show ▼"
-        }
-
-        val syncSliderLabelsAndConfig = {
-            if (!isUpdatingEnhancementUi) {
-                val denoise = binding.sliderEnhanceDenoise.value.toInt()
-                val sharp = binding.sliderEnhanceSharpness.value.toInt()
-                val bright = binding.sliderEnhanceBrightness.value.toInt()
-                val contrast = binding.sliderEnhanceContrast.value.toInt()
-                val color = binding.sliderEnhanceColor.value.toInt()
-
-                binding.tvEnhanceDenoiseVal.text = denoise.toString()
-                binding.tvEnhanceSharpnessVal.text = sharp.toString()
-                binding.tvEnhanceBrightnessVal.text = if (bright > 0) "+$bright" else bright.toString()
-                binding.tvEnhanceContrastVal.text = if (contrast > 0) "+$contrast" else contrast.toString()
-                binding.tvEnhanceColorVal.text = when {
-                    color > 0 -> "+$color (Warm)"
-                    color < 0 -> "$color (Cool)"
-                    else -> "0"
-                }
-
-                enhancementConfig = ImageEnhancementConfig(
-                    noiseReduction = denoise,
-                    sharpness = sharp,
-                    brightness = bright,
-                    contrast = contrast,
-                    colorBalance = color
-                )
-                binding.tvEnhancementSubtitle.text = if (enhancementConfig.isIdentity()) {
-                    "Off (Original Sensor Output) • Tap to adjust"
-                } else {
-                    "Active custom tuning • Tap to collapse"
-                }
-                renderWatermarkedPreview(debounceMs = 60L)
-            }
-        }
-
-        binding.sliderEnhanceDenoise.addOnChangeListener { _, _, _ -> syncSliderLabelsAndConfig() }
-        binding.sliderEnhanceSharpness.addOnChangeListener { _, _, _ -> syncSliderLabelsAndConfig() }
-        binding.sliderEnhanceBrightness.addOnChangeListener { _, _, _ -> syncSliderLabelsAndConfig() }
-        binding.sliderEnhanceContrast.addOnChangeListener { _, _, _ -> syncSliderLabelsAndConfig() }
-        binding.sliderEnhanceColor.addOnChangeListener { _, _, _ -> syncSliderLabelsAndConfig() }
-
-        binding.btnResetEnhancements.setOnClickListener {
-            isUpdatingEnhancementUi = true
-            try {
-                binding.sliderEnhanceDenoise.value = 0f
-                binding.sliderEnhanceSharpness.value = 0f
-                binding.sliderEnhanceBrightness.value = 0f
-                binding.sliderEnhanceContrast.value = 0f
-                binding.sliderEnhanceColor.value = 0f
-                binding.tvEnhanceDenoiseVal.text = "0"
-                binding.tvEnhanceSharpnessVal.text = "0"
-                binding.tvEnhanceBrightnessVal.text = "0"
-                binding.tvEnhanceContrastVal.text = "0"
-                binding.tvEnhanceColorVal.text = "0"
-                enhancementConfig = ImageEnhancementConfig()
-                binding.tvEnhancementSubtitle.text = "Off (Original Sensor Output) • Tap to adjust"
-            } finally {
-                isUpdatingEnhancementUi = false
-            }
-            renderWatermarkedPreview()
-            Toast.makeText(this, "Reset image adjustments to original", Toast.LENGTH_SHORT).show()
-        }
     }
 
     private fun lookupPostLocation() {
@@ -599,59 +504,6 @@ class PostCaptureEditActivity : AppCompatActivity() {
         binding.etPostTime.setText(isoTimeFmt.format(dt))
     }
 
-    private fun decodeOrientedPreviewBitmap(file: File, frontCamera: Boolean): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        val longEdge = max(bounds.outWidth, bounds.outHeight)
-        if (longEdge <= 0) return null
-        var sample = 1
-        while (longEdge / sample > 1280) {
-            sample *= 2
-        }
-        val raw = BitmapFactory.decodeFile(
-            file.absolutePath,
-            BitmapFactory.Options().apply { inSampleSize = sample }
-        ) ?: return null
-
-        val exif = runCatching { ExifInterface(file.absolutePath) }.getOrNull()
-        val orientation = exif?.getAttributeInt(
-            ExifInterface.TAG_ORIENTATION,
-            ExifInterface.ORIENTATION_NORMAL
-        ) ?: ExifInterface.ORIENTATION_NORMAL
-
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.postRotate(90f)
-                matrix.preScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.postRotate(270f)
-                matrix.preScale(-1f, 1f)
-            }
-        }
-        if (frontCamera &&
-            orientation != ExifInterface.ORIENTATION_FLIP_HORIZONTAL &&
-            orientation != ExifInterface.ORIENTATION_TRANSPOSE &&
-            orientation != ExifInterface.ORIENTATION_TRANSVERSE
-        ) {
-            matrix.postScale(-1f, 1f)
-        }
-
-        return if (!matrix.isIdentity) {
-            val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-            if (rotated != raw) raw.recycle()
-            rotated
-        } else {
-            raw
-        }
-    }
-
     private fun loadPreviewBitmapAsync() {
         val file = sourceTempFile ?: return
         lifecycleScope.launch(Dispatchers.IO) {
@@ -663,12 +515,17 @@ class PostCaptureEditActivity : AppCompatActivity() {
                     timeUs = 0L
                 )
             } else {
-                rawSourceExif = PhotoStorageManager.readSourcePhotoExif(
-                    context = this@PostCaptureEditActivity,
-                    uri = Uri.fromFile(file),
-                    filePath = file.absolutePath
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                val longEdge = max(bounds.outWidth, bounds.outHeight)
+                var sample = 1
+                while (longEdge / sample > 1280) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
                 )
-                decodeOrientedPreviewBitmap(file, isFrontCamera)
             }
             previewBaseBitmap = decoded
             withContext(Dispatchers.Main) {
@@ -705,7 +562,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderWatermarkedPreview(debounceMs: Long = 0L) {
+    private fun renderWatermarkedPreview() {
         val base = previewBaseBitmap ?: return
         val stampStr = workingConfig.formatTimestamp(workingGps, captureMomentMillis)
         binding.tvPostTimestampStatus.text = if (isVideoMode) {
@@ -723,16 +580,11 @@ class PostCaptureEditActivity : AppCompatActivity() {
 
         val cfgSnap = workingConfig.copy()
         val gpsSnap = workingGps.copy()
-        val enhSnap = enhancementConfig.copy()
         val targetMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             cfgSnap.resolveTimestampMillis(gpsSnap, captureMomentMillis)
         )
 
-        previewRenderJob?.cancel()
-        previewRenderJob = lifecycleScope.launch(Dispatchers.Default) {
-            if (debounceMs > 0L) {
-                delay(debounceMs)
-            }
+        lifecycleScope.launch(Dispatchers.Default) {
             val needsMap = (cfgSnap.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA ||
                 cfgSnap.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) && gpsSnap.hasFix
             val mapThumb = if (needsMap) {
@@ -745,26 +597,15 @@ class PostCaptureEditActivity : AppCompatActivity() {
                 null
             }
             val resolvedWeather = resolveWeatherForState(cfgSnap, gpsSnap, targetMillis)
-            val enhancedBase = if (!isVideoMode && !enhSnap.isIdentity()) {
-                ImageEnhancer.enhance(base, enhSnap)
-            } else {
-                base
-            }
-            val rendered = try {
-                WatermarkRenderer.renderOntoBitmap(
-                    source = enhancedBase,
-                    config = cfgSnap,
-                    gps = gpsSnap,
-                    logoBitmap = logoBitmap,
-                    captureMillis = captureMomentMillis,
-                    mapThumbnailBitmap = mapThumb,
-                    weather = resolvedWeather
-                )
-            } finally {
-                if (enhancedBase !== base && !enhancedBase.isRecycled) {
-                    enhancedBase.recycle()
-                }
-            }
+            val rendered = WatermarkRenderer.renderOntoBitmap(
+                source = base,
+                config = cfgSnap,
+                gps = gpsSnap,
+                logoBitmap = logoBitmap,
+                captureMillis = captureMomentMillis,
+                mapThumbnailBitmap = mapThumb,
+                weather = resolvedWeather
+            )
             withContext(Dispatchers.Main) {
                 if (resolvedWeather != null && resolvedWeather.hasData) {
                     workingWeather = resolvedWeather
@@ -772,7 +613,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
                 val old = currentPreviewWatermarked
                 currentPreviewWatermarked = rendered
                 binding.ivCapturedPreview.setImageBitmap(rendered)
-                if (old != null && old !== base && !old.isRecycled) {
+                if (old != null && old != base && !old.isRecycled) {
                     old.recycle()
                 }
             }
@@ -875,45 +716,22 @@ class PostCaptureEditActivity : AppCompatActivity() {
             finalGps.buildLocationHeadline() != capturedOriginalGps.buildLocationHeadline() ||
             finalGps.streetAddress != capturedOriginalGps.streetAddress
 
-        val enhSnap = enhancementConfig.copy()
         lifecycleScope.launch(Dispatchers.IO) {
             val finalWeather = resolveWeatherForState(finalConfig, finalGps, targetMillis)
-            val exifSnapshot = rawSourceExif ?: PhotoStorageManager.readSourcePhotoExif(
-                context = this@PostCaptureEditActivity,
-                uri = Uri.fromFile(file),
-                filePath = file.absolutePath
-            )
-            val fullResBitmap = PhotoStorageManager.decodeAndOrientTempCapture(
-                tempFile = file,
-                isFrontCamera = isFrontCamera,
-                preset = finalConfig.resolutionPreset
-            )
+            val fullResBitmap = BitmapFactory.decodeFile(file.absolutePath)
             val savedUri = if (fullResBitmap != null) {
-                val enhancedFullRes = if (!enhSnap.isIdentity()) {
-                    ImageEnhancer.enhance(fullResBitmap, enhSnap)
-                } else {
-                    fullResBitmap
-                }
                 val uri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
                     context = this@PostCaptureEditActivity,
-                    sourceBitmap = enhancedFullRes,
+                    sourceBitmap = fullResBitmap,
                     config = finalConfig,
                     gps = finalGps,
                     captureDeviceMillis = captureMomentMillis,
                     isGalleryImport = false,
                     hasCustomOverrides = hasCustomLocation,
                     originalCaptureGps = capturedOriginalGps,
-                    originalSourceExif = exifSnapshot,
-                    weatherSnapshot = finalWeather,
-                    rawOriginalFile = if (isRawCameraFile) file else null,
-                    isFrontCamera = isFrontCamera
+                    weatherSnapshot = finalWeather
                 )
-                if (enhancedFullRes !== fullResBitmap && !enhancedFullRes.isRecycled) {
-                    enhancedFullRes.recycle()
-                }
-                if (!fullResBitmap.isRecycled) {
-                    fullResBitmap.recycle()
-                }
+                fullResBitmap.recycle()
                 uri
             } else {
                 null

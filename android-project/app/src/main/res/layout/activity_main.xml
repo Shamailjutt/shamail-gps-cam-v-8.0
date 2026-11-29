@@ -30,17 +30,6 @@
         app:layout_constraintStart_toStartOf="@id/viewFinder"
         app:layout_constraintEnd_toEndOf="@id/viewFinder" />
 
-    <!-- Tap-to-Focus & Exposure Ring -->
-    <View
-        android:id="@+id/viewFocusRing"
-        android:layout_width="64dp"
-        android:layout_height="64dp"
-        android:background="@drawable/bg_focus_ring"
-        android:clickable="false"
-        android:visibility="gone"
-        app:layout_constraintStart_toStartOf="@id/viewFinder"
-        app:layout_constraintTop_toTopOf="@id/viewFinder" />
-
     <!-- Top Dark Navy Translucent Control Bar with PERA SHAMAIL GPS Logo -->
     <LinearLayout
         android:id="@+id/topControlBar"
@@ -92,23 +81,6 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnProControls"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_marginEnd="6dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingHorizontal="10dp"
-            android:text="PRO"
-            android:textColor="@color/gold_bright"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            app:backgroundTint="@color/navy_card"
-            app:cornerRadius="10dp" />
-
-        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnFlash"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
@@ -139,175 +111,6 @@
             app:tint="@color/gold_bright" />
     </LinearLayout>
 
-    <!-- Collapsible Top Overlay Deck: Video Resolution/FPS/Quality/Stabilization & Pro Controls -->
-    <LinearLayout
-        android:id="@+id/llTopCameraOverlayDeck"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        app:layout_constraintTop_toBottomOf="@id/topControlBar"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent">
-
-        <!-- Video Mode Bar (Only visible in Video mode; chips added dynamically for hardware-supported modes) -->
-        <HorizontalScrollView
-            android:id="@+id/llVideoControlsBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@color/navy_scrim"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="6dp"
-            android:scrollbars="none"
-            android:visibility="gone">
-
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <LinearLayout
-                    android:id="@+id/llVideoResChips"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:background="@drawable/bg_mode_toggle_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:id="@+id/llVideoFpsChips"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_mode_toggle_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="2dp" />
-
-                <LinearLayout
-                    android:id="@+id/llVideoQualityChips"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_mode_toggle_container"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="2dp" />
-
-                <TextView
-                    android:id="@+id/tvVideoStabToggle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="28dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_card_navy"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:paddingHorizontal="10dp"
-                    android:text="STAB ON"
-                    android:textColor="@color/gold_bright"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </HorizontalScrollView>
-
-        <!-- Collapsible Pro Camera Controls Panel (Auto by default) -->
-        <LinearLayout
-            android:id="@+id/llProControlsPanel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@color/navy_scrim"
-            android:orientation="vertical"
-            android:paddingHorizontal="12dp"
-            android:paddingTop="6dp"
-            android:paddingBottom="8dp"
-            android:visibility="gone">
-
-            <HorizontalScrollView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:scrollbars="none">
-
-                <LinearLayout
-                    android:id="@+id/llProCategoryTabs"
-                    android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal" />
-            </HorizontalScrollView>
-
-            <LinearLayout
-                android:id="@+id/llProSliderRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/tvProParamValue"
-                    android:layout_width="68dp"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:gravity="start|center_vertical"
-                    android:text="Auto"
-                    android:textColor="@color/gold_bright"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.slider.Slider
-                    android:id="@+id/sliderProParam"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:stepSize="1.0"
-                    android:value="0.0"
-                    android:valueFrom="-10.0"
-                    android:valueTo="10.0"
-                    app:haloRadius="12dp"
-                    app:labelBehavior="gone"
-                    app:thumbColor="@color/gold_bright"
-                    app:thumbRadius="7dp"
-                    app:trackColorActive="@color/gold_primary"
-                    app:trackColorInactive="@color/navy_border"
-                    app:trackHeight="3dp" />
-
-                <TextView
-                    android:id="@+id/btnProParamAuto"
-                    android:layout_width="wrap_content"
-                    android:layout_height="26dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_card_navy"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:paddingHorizontal="10dp"
-                    android:text="Auto"
-                    android:textColor="@color/gold_bright"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <HorizontalScrollView
-                android:id="@+id/llProChipRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:scrollbars="none"
-                android:visibility="gone">
-
-                <LinearLayout
-                    android:id="@+id/llProOptionChips"
-                    android:layout_width="wrap_content"
-                    android:layout_height="30dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal" />
-            </HorizontalScrollView>
-        </LinearLayout>
-    </LinearLayout>
-
     <!-- Live Video Recording Timer Pill at Top -->
     <LinearLayout
         android:id="@+id/llRecTimer"
@@ -320,7 +123,7 @@
         android:paddingHorizontal="12dp"
         android:paddingVertical="5dp"
         android:visibility="gone"
-        app:layout_constraintTop_toBottomOf="@id/llTopCameraOverlayDeck"
+        app:layout_constraintTop_toBottomOf="@id/topControlBar"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
