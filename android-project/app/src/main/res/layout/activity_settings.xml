@@ -192,7 +192,7 @@
                         android:id="@+id/tvQualityVal"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="95% (Original High Quality)"
+                        android:text="98% (Maximum Original Quality)"
                         android:textColor="@color/gold_bright"
                         android:textSize="12sp" />
                 </LinearLayout>
@@ -201,10 +201,20 @@
                     android:id="@+id/sliderQuality"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:stepSize="5"
-                    android:value="95"
+                    android:stepSize="1"
+                    android:value="98"
                     android:valueFrom="70"
                     android:valueTo="100" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSaveOriginalPhoto"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:checked="true"
+                    android:text="Save Untouched Original Photo (Separate Album)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -280,6 +290,58 @@
                         android:textColor="@color/text_primary"
                         android:textSize="12sp" />
                 </RadioGroup>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Video Recording Bitrate Quality"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <RadioGroup
+                    android:id="@+id/rgVideoQualityTier"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <RadioButton
+                        android:id="@+id/rbVideoQualStd"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Standard"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbVideoQualHigh"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="High"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+
+                    <RadioButton
+                        android:id="@+id/rbVideoQualMax"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Maximum"
+                        android:textColor="@color/text_primary"
+                        android:textSize="12sp" />
+                </RadioGroup>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchVideoStabilization"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:checked="true"
+                    android:text="Enable Hardware Video Stabilization (OIS / EIS)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <!-- Category C: GPS & Location -->

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.location.Location
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Range
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -22,7 +24,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -30,6 +35,12 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.ZoomState
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionFilter
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.extensions.ExtensionMode
+import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -44,11 +55,18 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.slider.Slider
+import com.shamail.gpscam.camera.CameraCapabilitiesInspector
+import com.shamail.gpscam.camera.CameraHardwareCapabilities
+import com.shamail.gpscam.camera.CameraSceneMode
+import com.shamail.gpscam.camera.ProControlState
+import com.shamail.gpscam.camera.WhiteBalanceOption
 import com.shamail.gpscam.data.AppPreferences
 import com.shamail.gpscam.data.AuthManager
 import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
+import com.shamail.gpscam.data.VideoQualityTier
+import com.shamail.gpscam.data.VideoResolutionPref
 import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkStyle
 import com.shamail.gpscam.data.WeatherSnapshot
@@ -63,9 +81,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.ln
+import kotlin.math.exp
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -105,6 +125,26 @@ class MainActivity : AppCompatActivity() {
     private var isPinchingZoom: Boolean = false
     private var pinchOccurredInGesture: Boolean = false
     private lateinit var scaleGestureDetector: ScaleGestureDetector
+
+    private enum class ProCategory(val label: String) {
+        EV("EV"),
+        ISO("ISO"),
+        SHUTTER("Shutter"),
+        WB("WB"),
+        FOCUS("Focus"),
+        SCENE("Mode")
+    }
+
+    private var extensionsManager: ExtensionsManager? = null
+    private var currentCapabilities = CameraHardwareCapabilities()
+    private var proState = ProControlState()
+    private var isProPanelExpanded: Boolean = false
+    private var activeProCategory: ProCategory = ProCategory.EV
+    private var isUpdatingProSlider: Boolean = false
+    private var usingVendorExtension: Boolean = false
+    private val focusRingHideRunnable = Runnable {
+        binding.viewFocusRing.visibility = View.GONE
+    }
 
     private val zoomStateObserver = Observer<ZoomState> { state ->
         onCameraZoomStateChanged(state)
@@ -232,6 +272,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         clockHandler.removeCallbacks(clockTicker)
         clockHandler.removeCallbacks(recTimerRunnable)
+        clockHandler.removeCallbacks(focusRingHideRunnable)
         locationHelper.stopUpdates()
         if (isRecordingVideo) {
             activeRecording?.stop()
@@ -239,6 +280,69 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupInteractiveControls() {
+        binding.btnProControls.setOnClickListener {
+            if (isRecordingVideo) return@setOnClickListener
+            isProPanelExpanded = !isProPanelExpanded
+            updateProControlsVisibilityAndUi()
+        }
+
+        binding.tvVideoStabToggle.setOnClickListener {
+            if (isRecordingVideo || isProcessingVideo) return@setOnClickListener
+            val next = !watermarkConfig.videoStabilizationEnabled
+            watermarkConfig = watermarkConfig.copy(videoStabilizationEnabled = next)
+            prefs.saveConfig(watermarkConfig)
+            cameraProvider?.let { bindCameraUseCases(it) }
+        }
+
+        binding.btnProParamAuto.setOnClickListener {
+            when (activeProCategory) {
+                ProCategory.EV -> proState = proState.copy(exposureCompIndex = 0)
+                ProCategory.ISO -> proState = proState.copy(manualIso = null)
+                ProCategory.SHUTTER -> proState = proState.copy(manualShutterNs = null)
+                ProCategory.FOCUS -> proState = proState.copy(manualFocusDistance = null)
+                else -> {}
+            }
+            applyCurrentProControls()
+            refreshActiveProControlPanel()
+        }
+
+        binding.sliderProParam.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser || isUpdatingProSlider) return@addOnChangeListener
+            when (activeProCategory) {
+                ProCategory.EV -> {
+                    proState = proState.copy(
+                        exposureCompIndex = value.roundToInt(),
+                        manualIso = null,
+                        manualShutterNs = null
+                    )
+                    applyCurrentProControls()
+                    refreshActiveProValueLabel()
+                }
+                ProCategory.ISO -> {
+                    val range = currentCapabilities.isoRange ?: return@addOnChangeListener
+                    val iso = sliderFractionToIso(value, range)
+                    proState = proState.copy(manualIso = iso)
+                    applyCurrentProControls()
+                    refreshActiveProValueLabel()
+                }
+                ProCategory.SHUTTER -> {
+                    val range = currentCapabilities.shutterRangeNs ?: return@addOnChangeListener
+                    val shutterNs = sliderFractionToShutterNs(value, range)
+                    proState = proState.copy(manualShutterNs = shutterNs)
+                    applyCurrentProControls()
+                    refreshActiveProValueLabel()
+                }
+                ProCategory.FOCUS -> {
+                    val maxD = currentCapabilities.minFocusDistanceDiopters
+                    val dist = (value * maxD).coerceIn(0f, maxD)
+                    proState = proState.copy(manualFocusDistance = dist)
+                    applyCurrentProControls()
+                    refreshActiveProValueLabel()
+                }
+                else -> {}
+            }
+        }
+
         binding.btnFlash.setOnClickListener {
             if (isVideoMode) {
                 toggleVideoTorch()
@@ -350,6 +454,12 @@ class MainActivity : AppCompatActivity() {
                 binding.viewFinder.height > 0
             ) {
                 view.performClick()
+                showFocusRingAt(event.x, event.y)
+                if (proState.manualFocusDistance != null) {
+                    proState = proState.copy(manualFocusDistance = null)
+                    applyCurrentProControls()
+                    if (isProPanelExpanded) refreshActiveProControlPanel()
+                }
                 val factory = binding.viewFinder.meteringPointFactory
                 val point = factory.createPoint(event.x, event.y)
                 val action = FocusMeteringAction.Builder(
@@ -567,6 +677,27 @@ class MainActivity : AppCompatActivity() {
                 val provider = cameraProviderFuture.get()
                 cameraProvider = provider
                 bindCameraUseCases(provider)
+                if (extensionsManager == null) {
+                    runCatching {
+                        val extFuture = ExtensionsManager.getInstanceAsync(this, provider)
+                        extFuture.addListener({
+                            runCatching {
+                                extensionsManager = extFuture.get()
+                                activeCamera?.cameraInfo?.let { info ->
+                                    val baseSel = CameraSelector.Builder()
+                                        .requireLensFacing(lensFacing)
+                                        .build()
+                                    currentCapabilities = CameraCapabilitiesInspector.inspect(
+                                        cameraInfo = info,
+                                        selector = baseSel,
+                                        extensionsManager = extensionsManager
+                                    )
+                                    updateProControlsVisibilityAndUi()
+                                }
+                            }
+                        }, ContextCompat.getMainExecutor(this))
+                    }
+                }
             } catch (e: Exception) {
                 Toast.makeText(
                     this,
@@ -577,6 +708,7 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun bindCameraUseCases(provider: ProcessCameraProvider) {
         if (isRecordingVideo) return
         val preview = Preview.Builder()
@@ -589,29 +721,63 @@ class MainActivity : AppCompatActivity() {
             .requireLensFacing(lensFacing)
             .build()
 
-        val selectorToUse = if (runCatching { provider.hasCamera(requestedSelector) }.getOrDefault(false)) {
+        val baseSelector = if (runCatching { provider.hasCamera(requestedSelector) }.getOrDefault(false)) {
             requestedSelector
         } else {
             CameraSelector.DEFAULT_BACK_CAMERA
         }
 
+        val availableInfos = provider.availableCameraInfos
+        val targetCameraInfo = runCatching { baseSelector.filter(availableInfos).firstOrNull() }.getOrNull()
+        val preCaps = if (targetCameraInfo != null) {
+            CameraCapabilitiesInspector.inspect(
+                cameraInfo = targetCameraInfo,
+                selector = baseSelector,
+                extensionsManager = extensionsManager
+            )
+        } else {
+            CameraHardwareCapabilities()
+        }
+        currentCapabilities = preCaps
+
         try {
             provider.unbindAll()
+            usingVendorExtension = false
             if (isVideoMode) {
                 imageCapture = null
-                val qualitySelector = QualitySelector.fromOrderedList(
-                    listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD),
-                    FallbackStrategy.lowerQualityOrHigherThan(Quality.FHD)
+                val resolvedQuality = preCaps.resolveVideoQuality(watermarkConfig.videoResolutionPref)
+                val resolvedFps = preCaps.resolveVideoFps(resolvedQuality, watermarkConfig.videoTargetFps)
+                val nominalSize = CameraCapabilitiesInspector.qualityNominalSize(resolvedQuality)
+                val targetBitrate = CameraCapabilitiesInspector.computeVideoEncodingBitrate(
+                    width = nominalSize.width,
+                    height = nominalSize.height,
+                    fps = resolvedFps,
+                    tier = watermarkConfig.videoQualityTier
+                )
+
+                val qualitySelector = QualitySelector.from(
+                    resolvedQuality,
+                    FallbackStrategy.lowerQualityOrHigherThan(resolvedQuality)
                 )
                 val recorder = Recorder.Builder()
                     .setQualitySelector(qualitySelector)
+                    .setTargetVideoEncodingBitRate(targetBitrate)
                     .build()
 
-                val videoUseCase = VideoCapture.withOutput(recorder)
+                val videoBuilder = VideoCapture.Builder(recorder)
+                    .setTargetFrameRate(Range(resolvedFps, resolvedFps))
+                CameraCapabilitiesInspector.applyInitialStabilizationAndFps(
+                    extender = Camera2Interop.Extender(videoBuilder),
+                    isVideoMode = true,
+                    enableStabilization = watermarkConfig.videoStabilizationEnabled,
+                    caps = preCaps,
+                    targetFps = resolvedFps
+                )
+                val videoUseCase = videoBuilder.build()
                 videoCapture = videoUseCase
                 activeCamera = provider.bindToLifecycle(
                     this,
-                    selectorToUse,
+                    baseSelector,
                     preview,
                     videoUseCase
                 )
@@ -619,21 +785,71 @@ class MainActivity : AppCompatActivity() {
             } else {
                 videoCapture = null
                 isTorchEnabled = false
+
+                var selectorToUse = baseSelector
+                if (proState.sceneMode == CameraSceneMode.HDR && preCaps.supportsHdrExtension) {
+                    val hdrSel = runCatching {
+                        extensionsManager?.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.HDR)
+                    }.getOrNull()
+                    if (hdrSel != null) {
+                        selectorToUse = hdrSel
+                        usingVendorExtension = true
+                    }
+                } else if (proState.sceneMode == CameraSceneMode.NIGHT && preCaps.supportsNightExtension) {
+                    val nightSel = runCatching {
+                        extensionsManager?.getExtensionEnabledCameraSelector(baseSelector, ExtensionMode.NIGHT)
+                    }.getOrNull()
+                    if (nightSel != null) {
+                        selectorToUse = nightSel
+                        usingVendorExtension = true
+                    }
+                }
+
+                val resSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY)
+                    .setResolutionFilter(ResolutionFilter { supportedSizes, _ ->
+                        supportedSizes.sortedByDescending { it.width.toLong() * it.height.toLong() }
+                    })
+                    .build()
+
                 val captureBuilder = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setResolutionSelector(resSelector)
                     .setFlashMode(flashMode)
                     .setJpegQuality(watermarkConfig.jpegQuality.coerceIn(70, 100))
 
                 imageCapture = captureBuilder.build()
-                activeCamera = provider.bindToLifecycle(
-                    this,
-                    selectorToUse,
-                    preview,
-                    imageCapture
+                activeCamera = try {
+                    provider.bindToLifecycle(
+                        this,
+                        selectorToUse,
+                        preview,
+                        imageCapture
+                    )
+                } catch (_: Exception) {
+                    usingVendorExtension = false
+                    provider.bindToLifecycle(
+                        this,
+                        baseSelector,
+                        preview,
+                        imageCapture
+                    )
+                }
+            }
+
+            activeCamera?.cameraInfo?.let { boundInfo ->
+                currentCapabilities = CameraCapabilitiesInspector.inspect(
+                    cameraInfo = boundInfo,
+                    selector = baseSelector,
+                    extensionsManager = extensionsManager
                 )
             }
+            applyCurrentProControls()
             syncFlashUiWithHardware()
             observeActiveCameraZoomState()
+            rebuildVideoControlsBar()
+            updateProControlsVisibilityAndUi()
         } catch (e: Exception) {
             observedZoomLiveData?.removeObserver(zoomStateObserver)
             observedZoomLiveData = null
@@ -644,6 +860,472 @@ class MainActivity : AppCompatActivity() {
                 Toast.LENGTH_SHORT
             ).show()
         }
+    }
+
+    private fun showFocusRingAt(x: Float, y: Float) {
+        val ring = binding.viewFocusRing
+        val sizePx = if (ring.width > 0) ring.width else (64 * resources.displayMetrics.density).toInt()
+        ring.translationX = (x - sizePx / 2f).coerceIn(0f, (binding.viewFinder.width - sizePx).toFloat().coerceAtLeast(0f))
+        ring.translationY = (y - sizePx / 2f).coerceIn(0f, (binding.viewFinder.height - sizePx).toFloat().coerceAtLeast(0f))
+        ring.visibility = View.VISIBLE
+        ring.scaleX = 1.25f
+        ring.scaleY = 1.25f
+        ring.alpha = 1f
+        ring.animate()
+            .scaleX(1.0f)
+            .scaleY(1.0f)
+            .setDuration(180L)
+            .start()
+        clockHandler.removeCallbacks(focusRingHideRunnable)
+        clockHandler.postDelayed(focusRingHideRunnable, 1600L)
+    }
+
+    private fun applyCurrentProControls() {
+        CameraCapabilitiesInspector.applyProControlsToCamera(
+            camera = activeCamera,
+            caps = currentCapabilities,
+            state = proState,
+            isVideoMode = isVideoMode,
+            usingVendorExtension = usingVendorExtension,
+            enableStabilization = watermarkConfig.videoStabilizationEnabled
+        )
+    }
+
+    private fun updateProControlsVisibilityAndUi() {
+        val hasAnyProCapability = currentCapabilities.supportsAeCompensation ||
+            currentCapabilities.supportsManualSensor ||
+            currentCapabilities.supportedWhiteBalanceModes.size > 1 ||
+            currentCapabilities.supportsManualFocus ||
+            (!isVideoMode && (currentCapabilities.supportsAnyHdr || currentCapabilities.supportsAnyNight))
+
+        binding.btnProControls.visibility = if (hasAnyProCapability) View.VISIBLE else View.GONE
+        val hasActiveOverride = !proState.isAllAuto()
+        binding.btnProControls.text = if (hasActiveOverride) "PRO •" else "PRO"
+        binding.btnProControls.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (isProPanelExpanded || hasActiveOverride) R.color.gold_on_primary else R.color.gold_bright
+            )
+        )
+        binding.btnProControls.setBackgroundColor(
+            ContextCompat.getColor(
+                this,
+                if (isProPanelExpanded || hasActiveOverride) R.color.gold_primary else R.color.navy_card
+            )
+        )
+
+        if (!isProPanelExpanded || !hasAnyProCapability) {
+            binding.llProControlsPanel.visibility = View.GONE
+            return
+        }
+        binding.llProControlsPanel.visibility = View.VISIBLE
+        rebuildProCategoryTabs()
+        refreshActiveProControlPanel()
+    }
+
+    private fun rebuildProCategoryTabs() {
+        val supportedCats = mutableListOf<ProCategory>()
+        if (currentCapabilities.supportsAeCompensation) supportedCats.add(ProCategory.EV)
+        if (currentCapabilities.supportsManualSensor) {
+            supportedCats.add(ProCategory.ISO)
+            supportedCats.add(ProCategory.SHUTTER)
+        }
+        if (currentCapabilities.supportedWhiteBalanceModes.size > 1) supportedCats.add(ProCategory.WB)
+        if (currentCapabilities.supportsManualFocus) supportedCats.add(ProCategory.FOCUS)
+        if (!isVideoMode && (currentCapabilities.supportsAnyHdr || currentCapabilities.supportsAnyNight)) {
+            supportedCats.add(ProCategory.SCENE)
+        }
+
+        if (supportedCats.isNotEmpty() && !supportedCats.contains(activeProCategory)) {
+            activeProCategory = supportedCats.first()
+        }
+
+        binding.llProCategoryTabs.removeAllViews()
+        val density = resources.displayMetrics.density
+        val padH = (10 * density).toInt()
+        val marginPx = (4 * density).toInt()
+        val activeColor = ContextCompat.getColor(this, R.color.gold_on_primary)
+        val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
+
+        supportedCats.forEach { cat ->
+            val isSelected = cat == activeProCategory
+            val tab = TextView(this).apply {
+                text = cat.label
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(padH, 0, padH, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginEnd = marginPx
+                }
+                if (isSelected) {
+                    setBackgroundResource(R.drawable.bg_mode_tab_active)
+                    setTextColor(activeColor)
+                } else {
+                    setBackgroundResource(R.drawable.bg_card_navy)
+                    setTextColor(inactiveColor)
+                }
+                setOnClickListener {
+                    activeProCategory = cat
+                    rebuildProCategoryTabs()
+                    refreshActiveProControlPanel()
+                }
+            }
+            binding.llProCategoryTabs.addView(tab)
+        }
+
+        val resetBtn = TextView(this).apply {
+            text = "Reset All"
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(padH, 0, padH, 0)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.gold_bright))
+            setBackgroundResource(R.drawable.bg_card_navy)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                marginStart = marginPx
+            }
+            setOnClickListener {
+                val neededRebind = usingVendorExtension || proState.sceneMode != CameraSceneMode.AUTO
+                proState = ProControlState()
+                if (neededRebind) {
+                    cameraProvider?.let { bindCameraUseCases(it) }
+                } else {
+                    applyCurrentProControls()
+                    updateProControlsVisibilityAndUi()
+                }
+            }
+        }
+        binding.llProCategoryTabs.addView(resetBtn)
+    }
+
+    private fun refreshActiveProControlPanel() {
+        when (activeProCategory) {
+            ProCategory.EV -> {
+                binding.llProSliderRow.visibility = View.VISIBLE
+                binding.llProChipRow.visibility = View.GONE
+                val range = currentCapabilities.aeCompRange
+                val slider = binding.sliderProParam
+                isUpdatingProSlider = true
+                try {
+                    val from = range.lower.toFloat()
+                    val to = range.upper.toFloat().coerceAtLeast(from + 1f)
+                    val cur = proState.exposureCompIndex.toFloat().coerceIn(from, to)
+                    slider.value = slider.value.coerceIn(slider.valueFrom, slider.valueTo)
+                    if (slider.valueFrom > from) slider.valueFrom = from
+                    if (slider.valueTo < to) slider.valueTo = to
+                    slider.stepSize = 1.0f
+                    slider.value = cur
+                    slider.valueFrom = from
+                    slider.valueTo = to
+                } finally {
+                    isUpdatingProSlider = false
+                }
+                refreshActiveProValueLabel()
+            }
+            ProCategory.ISO, ProCategory.SHUTTER, ProCategory.FOCUS -> {
+                binding.llProSliderRow.visibility = View.VISIBLE
+                binding.llProChipRow.visibility = View.GONE
+                val frac = when (activeProCategory) {
+                    ProCategory.ISO -> {
+                        val r = currentCapabilities.isoRange
+                        val curIso = proState.manualIso
+                        if (r != null && curIso != null) isoToSliderFraction(curIso, r) else 0.5f
+                    }
+                    ProCategory.SHUTTER -> {
+                        val r = currentCapabilities.shutterRangeNs
+                        val curShutter = proState.manualShutterNs
+                        if (r != null && curShutter != null) shutterNsToSliderFraction(curShutter, r) else 0.5f
+                    }
+                    ProCategory.FOCUS -> {
+                        val maxD = currentCapabilities.minFocusDistanceDiopters.coerceAtLeast(0.1f)
+                        val curF = proState.manualFocusDistance
+                        if (curF != null) (curF / maxD).coerceIn(0f, 1f) else 0f
+                    }
+                    else -> 0.5f
+                }
+                val slider = binding.sliderProParam
+                isUpdatingProSlider = true
+                try {
+                    slider.value = slider.value.coerceIn(slider.valueFrom, slider.valueTo)
+                    if (slider.valueFrom > 0f) slider.valueFrom = 0f
+                    if (slider.valueTo < 1f) slider.valueTo = 1f
+                    slider.stepSize = 0.0f
+                    slider.value = frac.coerceIn(0f, 1f)
+                    slider.valueFrom = 0f
+                    slider.valueTo = 1f
+                } finally {
+                    isUpdatingProSlider = false
+                }
+                refreshActiveProValueLabel()
+            }
+            ProCategory.WB -> {
+                binding.llProSliderRow.visibility = View.GONE
+                binding.llProChipRow.visibility = View.VISIBLE
+                rebuildProOptionChips(
+                    options = currentCapabilities.supportedWhiteBalanceModes.map { it.label to (it == proState.whiteBalance) }
+                ) { idx ->
+                    val chosen = currentCapabilities.supportedWhiteBalanceModes.getOrNull(idx) ?: return@rebuildProOptionChips
+                    proState = proState.copy(whiteBalance = chosen)
+                    applyCurrentProControls()
+                    updateProControlsVisibilityAndUi()
+                }
+            }
+            ProCategory.SCENE -> {
+                binding.llProSliderRow.visibility = View.GONE
+                binding.llProChipRow.visibility = View.VISIBLE
+                val modes = mutableListOf(CameraSceneMode.AUTO)
+                if (currentCapabilities.supportsAnyHdr) modes.add(CameraSceneMode.HDR)
+                if (currentCapabilities.supportsAnyNight) modes.add(CameraSceneMode.NIGHT)
+                rebuildProOptionChips(
+                    options = modes.map { it.label to (it == proState.sceneMode) }
+                ) { idx ->
+                    val chosen = modes.getOrNull(idx) ?: return@rebuildProOptionChips
+                    if (chosen == proState.sceneMode) return@rebuildProOptionChips
+                    val prev = proState.sceneMode
+                    proState = proState.copy(sceneMode = chosen)
+                    val extensionChanged = currentCapabilities.supportsHdrExtension ||
+                        currentCapabilities.supportsNightExtension ||
+                        prev != chosen
+                    if (extensionChanged && (chosen != CameraSceneMode.AUTO || usingVendorExtension)) {
+                        cameraProvider?.let { bindCameraUseCases(it) }
+                    } else {
+                        applyCurrentProControls()
+                        updateProControlsVisibilityAndUi()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun refreshActiveProValueLabel() {
+        binding.tvProParamValue.text = when (activeProCategory) {
+            ProCategory.EV -> {
+                val ev = proState.exposureCompIndex * currentCapabilities.aeCompStep
+                if (proState.exposureCompIndex == 0) "EV Auto"
+                else String.format(Locale.US, "%+.1f EV", ev)
+            }
+            ProCategory.ISO -> proState.manualIso?.let { "ISO $it" } ?: "Auto"
+            ProCategory.SHUTTER -> proState.manualShutterNs?.let {
+                CameraCapabilitiesInspector.formatShutterSpeed(it)
+            } ?: "Auto"
+            ProCategory.FOCUS -> proState.manualFocusDistance?.let {
+                String.format(Locale.US, "%.1f D", it)
+            } ?: "AF"
+            else -> "Auto"
+        }
+    }
+
+    private fun rebuildProOptionChips(options: List<Pair<String, Boolean>>, onSelect: (Int) -> Unit) {
+        binding.llProOptionChips.removeAllViews()
+        val density = resources.displayMetrics.density
+        val padH = (10 * density).toInt()
+        val marginPx = (5 * density).toInt()
+        val activeColor = ContextCompat.getColor(this, R.color.gold_on_primary)
+        val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
+
+        options.forEachIndexed { idx, (label, isSelected) ->
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(padH, 0, padH, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginEnd = marginPx
+                }
+                if (isSelected) {
+                    setBackgroundResource(R.drawable.bg_mode_tab_active)
+                    setTextColor(activeColor)
+                } else {
+                    setBackgroundResource(R.drawable.bg_card_navy)
+                    setTextColor(inactiveColor)
+                }
+                setOnClickListener { onSelect(idx) }
+            }
+            binding.llProOptionChips.addView(chip)
+        }
+    }
+
+    private fun rebuildVideoControlsBar() {
+        if (!isVideoMode) {
+            binding.llVideoControlsBar.visibility = View.GONE
+            return
+        }
+        binding.llVideoControlsBar.visibility = View.VISIBLE
+        val caps = currentCapabilities
+        val activeColor = ContextCompat.getColor(this, R.color.gold_on_primary)
+        val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
+        val density = resources.displayMetrics.density
+        val padH = (8 * density).toInt()
+
+        // 1. Resolution Chips (only hardware-supported resolutions: 4K / 1080p / 720p)
+        binding.llVideoResChips.removeAllViews()
+        val activeQuality = caps.resolveVideoQuality(watermarkConfig.videoResolutionPref)
+        val resOptions = mutableListOf<Pair<VideoResolutionPref, String>>()
+        if (caps.isQualitySupported(Quality.UHD)) resOptions.add(VideoResolutionPref.UHD_4K to "4K")
+        if (caps.isQualitySupported(Quality.FHD)) resOptions.add(VideoResolutionPref.FHD_1080 to "1080p")
+        if (caps.isQualitySupported(Quality.HD)) resOptions.add(VideoResolutionPref.HD_720 to "720p")
+        if (resOptions.isEmpty()) resOptions.add(VideoResolutionPref.FHD_1080 to "1080p")
+
+        resOptions.forEach { (pref, label) ->
+            val matches = when (pref) {
+                VideoResolutionPref.UHD_4K -> activeQuality == Quality.UHD
+                VideoResolutionPref.FHD_1080 -> activeQuality == Quality.FHD
+                VideoResolutionPref.HD_720 -> activeQuality == Quality.HD
+                VideoResolutionPref.AUTO_MAX -> false
+            }
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(padH, 0, padH, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                )
+                if (matches) {
+                    setBackgroundResource(R.drawable.bg_mode_tab_active)
+                    setTextColor(activeColor)
+                } else {
+                    background = null
+                    setTextColor(inactiveColor)
+                }
+                setOnClickListener {
+                    if (isRecordingVideo || isProcessingVideo) return@setOnClickListener
+                    watermarkConfig = watermarkConfig.copy(videoResolutionPref = pref)
+                    prefs.saveConfig(watermarkConfig)
+                    cameraProvider?.let { bindCameraUseCases(it) }
+                }
+            }
+            binding.llVideoResChips.addView(chip)
+        }
+
+        // 2. FPS Chips (30 FPS always; 60 FPS only when active resolution supports 60 FPS)
+        binding.llVideoFpsChips.removeAllViews()
+        val supports60 = caps.is60FpsSupported(activeQuality)
+        val effectiveFps = caps.resolveVideoFps(activeQuality, watermarkConfig.videoTargetFps)
+        val fpsList = if (supports60) listOf(30, 60) else listOf(30)
+        fpsList.forEach { fps ->
+            val selected = effectiveFps == fps
+            val chip = TextView(this).apply {
+                text = "${fps}fps"
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(padH, 0, padH, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                )
+                if (selected) {
+                    setBackgroundResource(R.drawable.bg_mode_tab_active)
+                    setTextColor(activeColor)
+                } else {
+                    background = null
+                    setTextColor(inactiveColor)
+                }
+                setOnClickListener {
+                    if (isRecordingVideo || isProcessingVideo || effectiveFps == fps) return@setOnClickListener
+                    watermarkConfig = watermarkConfig.copy(videoTargetFps = fps)
+                    prefs.saveConfig(watermarkConfig)
+                    cameraProvider?.let { bindCameraUseCases(it) }
+                }
+            }
+            binding.llVideoFpsChips.addView(chip)
+        }
+
+        // 3. Video Quality Tier Chips (Std / High / Max)
+        binding.llVideoQualityChips.removeAllViews()
+        val tiers = listOf(
+            VideoQualityTier.STANDARD to "Std",
+            VideoQualityTier.HIGH to "High",
+            VideoQualityTier.MAXIMUM to "Max"
+        )
+        tiers.forEach { (tier, label) ->
+            val selected = watermarkConfig.videoQualityTier == tier
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 11f
+                setTypeface(typeface, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(padH, 0, padH, 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                )
+                if (selected) {
+                    setBackgroundResource(R.drawable.bg_mode_tab_active)
+                    setTextColor(activeColor)
+                } else {
+                    background = null
+                    setTextColor(inactiveColor)
+                }
+                setOnClickListener {
+                    if (isRecordingVideo || isProcessingVideo || watermarkConfig.videoQualityTier == tier) {
+                        return@setOnClickListener
+                    }
+                    watermarkConfig = watermarkConfig.copy(videoQualityTier = tier)
+                    prefs.saveConfig(watermarkConfig)
+                    cameraProvider?.let { bindCameraUseCases(it) }
+                }
+            }
+            binding.llVideoQualityChips.addView(chip)
+        }
+
+        // 4. Video Stabilization Toggle (only shown if EIS/OIS supported)
+        if (caps.supportsAnyStabilization) {
+            binding.tvVideoStabToggle.visibility = View.VISIBLE
+            val on = watermarkConfig.videoStabilizationEnabled
+            val stabType = if (caps.supportsOis && caps.supportsEis) "OIS+EIS" else if (caps.supportsOis) "OIS" else "EIS"
+            binding.tvVideoStabToggle.text = if (on) "$stabType ON" else "$stabType OFF"
+            binding.tvVideoStabToggle.setTextColor(
+                ContextCompat.getColor(this, if (on) R.color.gold_on_primary else R.color.text_secondary)
+            )
+            binding.tvVideoStabToggle.setBackgroundResource(
+                if (on) R.drawable.bg_mode_tab_active else R.drawable.bg_card_navy
+            )
+        } else {
+            binding.tvVideoStabToggle.visibility = View.GONE
+        }
+    }
+
+    private fun sliderFractionToIso(fraction: Float, range: Range<Int>): Int {
+        val lo = range.lower.coerceAtLeast(25).toDouble()
+        val hi = range.upper.coerceAtLeast(range.lower + 1).toDouble()
+        return exp(ln(lo) + fraction.coerceIn(0f, 1f) * (ln(hi) - ln(lo))).roundToInt()
+            .coerceIn(range.lower, range.upper)
+    }
+
+    private fun isoToSliderFraction(iso: Int, range: Range<Int>): Float {
+        val lo = range.lower.coerceAtLeast(25).toDouble()
+        val hi = range.upper.coerceAtLeast(range.lower + 1).toDouble()
+        val clamped = iso.toDouble().coerceIn(lo, hi)
+        return ((ln(clamped) - ln(lo)) / (ln(hi) - ln(lo))).toFloat().coerceIn(0f, 1f)
+    }
+
+    private fun sliderFractionToShutterNs(fraction: Float, range: Range<Long>): Long {
+        val lo = range.lower.coerceAtLeast(10_000L).toDouble()
+        val hi = minOf(range.upper, 500_000_000L).coerceAtLeast(range.lower + 1L).toDouble()
+        return exp(ln(lo) + fraction.coerceIn(0f, 1f) * (ln(hi) - ln(lo))).toLong()
+            .coerceIn(range.lower, range.upper)
+    }
+
+    private fun shutterNsToSliderFraction(ns: Long, range: Range<Long>): Float {
+        val lo = range.lower.coerceAtLeast(10_000L).toDouble()
+        val hi = minOf(range.upper, 500_000_000L).coerceAtLeast(range.lower + 1L).toDouble()
+        val clamped = ns.toDouble().coerceIn(lo, hi)
+        return ((ln(clamped) - ln(lo)) / (ln(hi) - ln(lo))).toFloat().coerceIn(0f, 1f)
     }
 
     private fun setupZoomControls() {
@@ -963,7 +1645,21 @@ class MainActivity : AppCompatActivity() {
         val isFront = lensFacing == CameraSelector.LENS_FACING_FRONT
 
         val rawTempFile = File(cacheDir, "raw_capture_$captureMomentMillis.jpg")
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(rawTempFile).build()
+        val captureMetadata = ImageCapture.Metadata().apply {
+            if (capturedGps.hasFix) {
+                location = Location("gps").apply {
+                    latitude = capturedGps.latitude
+                    longitude = capturedGps.longitude
+                    if (capturedGps.hasAltitude) {
+                        altitude = capturedGps.altitudeMeters
+                    }
+                    time = captureMomentMillis
+                }
+            }
+        }
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(rawTempFile)
+            .setMetadata(captureMetadata)
+            .build()
 
         capture.takePicture(
             outputOptions,
@@ -971,31 +1667,32 @@ class MainActivity : AppCompatActivity() {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     lifecycleScope.launch(Dispatchers.IO) {
-                        var orientedReadyFile: File? = null
+                        var editorRawFile: File? = null
                         var directSavedUri: Uri? = null
                         try {
-                            val rawSourceExif = PhotoStorageManager.readSourcePhotoExif(
-                                context = this@MainActivity,
-                                uri = Uri.fromFile(rawTempFile),
-                                filePath = rawTempFile.absolutePath
-                            )
-                            val oriented = PhotoStorageManager.decodeAndOrientTempCapture(
-                                tempFile = rawTempFile,
-                                isFrontCamera = isFront,
-                                preset = capturedConfig.resolutionPreset
-                            )
-                            if (oriented != null) {
-                                if (capturedConfig.openEditorAfterCapture) {
-                                    val postFile = File(cacheDir, "post_edit_$captureMomentMillis.jpg")
-                                    FileOutputStream(postFile).use { out ->
-                                        oriented.compress(
-                                            Bitmap.CompressFormat.JPEG,
-                                            capturedConfig.jpegQuality.coerceIn(85, 100),
-                                            out
-                                        )
-                                    }
-                                    orientedReadyFile = postFile
-                                } else {
+                            if (capturedConfig.saveOriginalPhoto) {
+                                PhotoStorageManager.saveOriginalCapturedPhoto(
+                                    context = this@MainActivity,
+                                    rawJpegFile = rawTempFile,
+                                    captureMillis = captureMomentMillis
+                                )
+                            }
+
+                            if (capturedConfig.openEditorAfterCapture) {
+                                // Pass the untouched raw sensor JPEG directly to avoid double JPEG compression
+                                editorRawFile = rawTempFile
+                            } else {
+                                val rawSourceExif = PhotoStorageManager.readSourcePhotoExif(
+                                    context = this@MainActivity,
+                                    uri = Uri.fromFile(rawTempFile),
+                                    filePath = rawTempFile.absolutePath
+                                )
+                                val oriented = PhotoStorageManager.decodeAndOrientTempCapture(
+                                    tempFile = rawTempFile,
+                                    isFrontCamera = isFront,
+                                    preset = capturedConfig.resolutionPreset
+                                )
+                                if (oriented != null) {
                                     directSavedUri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
                                         context = this@MainActivity,
                                         sourceBitmap = oriented,
@@ -1003,22 +1700,28 @@ class MainActivity : AppCompatActivity() {
                                         gps = capturedGps,
                                         captureDeviceMillis = captureMomentMillis,
                                         originalSourceExif = rawSourceExif,
-                                        weatherSnapshot = capturedWeather
+                                        weatherSnapshot = capturedWeather,
+                                        rawOriginalFile = rawTempFile,
+                                        isFrontCamera = isFront
                                     )
+                                    oriented.recycle()
                                 }
-                                oriented.recycle()
                             }
                         } finally {
-                            if (rawTempFile.exists()) rawTempFile.delete()
+                            if (editorRawFile == null && rawTempFile.exists()) {
+                                rawTempFile.delete()
+                            }
                         }
 
                         withContext(Dispatchers.Main) {
                             isCapturingPhoto = false
                             binding.btnCapture.isEnabled = true
 
-                            if (capturedConfig.openEditorAfterCapture && orientedReadyFile != null && orientedReadyFile.exists()) {
+                            if (capturedConfig.openEditorAfterCapture && editorRawFile != null && editorRawFile.exists()) {
                                 val editIntent = Intent(this@MainActivity, PostCaptureEditActivity::class.java).apply {
-                                    putExtra("temp_photo_path", orientedReadyFile.absolutePath)
+                                    putExtra("temp_photo_path", editorRawFile.absolutePath)
+                                    putExtra("is_raw_camera_file", true)
+                                    putExtra("is_front_camera", isFront)
                                     putExtra("capture_millis", captureMomentMillis)
                                     putExtra("gps_has_fix", capturedGps.hasFix)
                                     putExtra("gps_lat", capturedGps.latitude)

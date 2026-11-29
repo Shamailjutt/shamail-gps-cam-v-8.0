@@ -26,6 +26,10 @@ class AppPreferences(private val context: Context) {
             ?: CoordFormat.DECIMAL.name
         val resStr = prefs.getString("resolution_preset", ResolutionPreset.MAX.name)
             ?: ResolutionPreset.MAX.name
+        val vidResStr = prefs.getString("video_res_pref", VideoResolutionPref.AUTO_MAX.name)
+            ?: VideoResolutionPref.AUTO_MAX.name
+        val vidTierStr = prefs.getString("video_quality_tier", VideoQualityTier.HIGH.name)
+            ?: VideoQualityTier.HIGH.name
         val tempUnitStr = prefs.getString("premium_temp_unit", TemperatureUnit.CELSIUS.name)
             ?: TemperatureUnit.CELSIUS.name
         val altUnitStr = prefs.getString("premium_alt_unit", AltitudeUnit.METRES.name)
@@ -58,7 +62,14 @@ class AppPreferences(private val context: Context) {
             showMapThumbnail = prefs.getBoolean("show_map_thumbnail", false),
             coordFormat = runCatching { CoordFormat.valueOf(coordStr) }.getOrDefault(CoordFormat.DECIMAL),
             resolutionPreset = runCatching { ResolutionPreset.valueOf(resStr) }.getOrDefault(ResolutionPreset.MAX),
-            jpegQuality = prefs.getInt("jpeg_quality", 95).coerceIn(70, 100),
+            jpegQuality = prefs.getInt("jpeg_quality", 98).coerceIn(70, 100),
+            saveOriginalPhoto = prefs.getBoolean("save_original_photo", true),
+            videoResolutionPref = runCatching { VideoResolutionPref.valueOf(vidResStr) }
+                .getOrDefault(VideoResolutionPref.AUTO_MAX),
+            videoTargetFps = prefs.getInt("video_target_fps", 30).let { if (it >= 60) 60 else 30 },
+            videoQualityTier = runCatching { VideoQualityTier.valueOf(vidTierStr) }
+                .getOrDefault(VideoQualityTier.HIGH),
+            videoStabilizationEnabled = prefs.getBoolean("video_stabilization_enabled", true),
             defaultFlashMode = prefs.getInt("default_flash_mode", 0).coerceIn(0, 2),
             defaultLensFacing = prefs.getInt("default_lens_facing", 1).coerceIn(0, 1),
             autoLocationEnabled = prefs.getBoolean("auto_location_enabled", true),
@@ -102,6 +113,11 @@ class AppPreferences(private val context: Context) {
             .putString("coord_format", config.coordFormat.name)
             .putString("resolution_preset", config.resolutionPreset.name)
             .putInt("jpeg_quality", config.jpegQuality)
+            .putBoolean("save_original_photo", config.saveOriginalPhoto)
+            .putString("video_res_pref", config.videoResolutionPref.name)
+            .putInt("video_target_fps", config.videoTargetFps)
+            .putString("video_quality_tier", config.videoQualityTier.name)
+            .putBoolean("video_stabilization_enabled", config.videoStabilizationEnabled)
             .putInt("default_flash_mode", config.defaultFlashMode)
             .putInt("default_lens_facing", config.defaultLensFacing)
             .putBoolean("auto_location_enabled", config.autoLocationEnabled)

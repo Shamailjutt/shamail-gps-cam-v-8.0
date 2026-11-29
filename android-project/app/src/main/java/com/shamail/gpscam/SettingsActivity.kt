@@ -19,6 +19,7 @@ import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.ResolutionPreset
 import com.shamail.gpscam.data.TemperatureUnit
 import com.shamail.gpscam.data.TimestampMode
+import com.shamail.gpscam.data.VideoQualityTier
 import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkPosition
 import com.shamail.gpscam.data.WatermarkSize
@@ -211,9 +212,17 @@ class SettingsActivity : AppCompatActivity() {
         }
         binding.spinnerResolution.setSelection(resIdx)
 
-        val snappedQuality = ((config.jpegQuality / 5) * 5).coerceIn(70, 100)
-        binding.sliderQuality.value = snappedQuality.toFloat()
-        binding.tvQualityVal.text = if (snappedQuality >= 95) "$snappedQuality% (Original High Quality)" else "$snappedQuality%"
+        val exactQuality = config.jpegQuality.coerceIn(70, 100)
+        binding.sliderQuality.value = exactQuality.toFloat()
+        binding.tvQualityVal.text = formatJpegQualityLabel(exactQuality)
+
+        binding.switchSaveOriginalPhoto.isChecked = config.saveOriginalPhoto
+        when (config.videoQualityTier) {
+            VideoQualityTier.STANDARD -> binding.rbVideoQualStd.isChecked = true
+            VideoQualityTier.HIGH -> binding.rbVideoQualHigh.isChecked = true
+            VideoQualityTier.MAXIMUM -> binding.rbVideoQualMax.isChecked = true
+        }
+        binding.switchVideoStabilization.isChecked = config.videoStabilizationEnabled
     }
 
     private fun bindFormListeners() {
@@ -513,9 +522,26 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         binding.sliderQuality.addOnChangeListener { _, value, _ ->
-            val q = value.toInt()
-            binding.tvQualityVal.text = if (q >= 95) "$q% (Original High Quality)" else "$q%"
+            val q = value.toInt().coerceIn(70, 100)
+            binding.tvQualityVal.text = formatJpegQualityLabel(q)
             config = config.copy(jpegQuality = q)
+        }
+
+        binding.switchSaveOriginalPhoto.setOnCheckedChangeListener { _, isChecked ->
+            config = config.copy(saveOriginalPhoto = isChecked)
+        }
+
+        binding.rgVideoQualityTier.setOnCheckedChangeListener { _, checkedId ->
+            val tier = when (checkedId) {
+                R.id.rbVideoQualStd -> VideoQualityTier.STANDARD
+                R.id.rbVideoQualMax -> VideoQualityTier.MAXIMUM
+                else -> VideoQualityTier.HIGH
+            }
+            config = config.copy(videoQualityTier = tier)
+        }
+
+        binding.switchVideoStabilization.setOnCheckedChangeListener { _, isChecked ->
+            config = config.copy(videoStabilizationEnabled = isChecked)
         }
 
         binding.btnOpenGalleryFromSettings.setOnClickListener {
@@ -545,6 +571,14 @@ class SettingsActivity : AppCompatActivity() {
             binding.ivLogoPreview.setImageResource(R.drawable.default_org_logo)
         }
         refreshPreview()
+    }
+
+    private fun formatJpegQualityLabel(q: Int): String {
+        return when {
+            q >= 98 -> "$q% (Maximum Original Quality)"
+            q >= 95 -> "$q% (Original High Quality)"
+            else -> "$q%"
+        }
     }
 
     private fun refreshPreview() {

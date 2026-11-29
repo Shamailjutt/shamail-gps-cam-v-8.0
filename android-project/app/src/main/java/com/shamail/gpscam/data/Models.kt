@@ -65,6 +65,19 @@ enum class ResolutionPreset(val maxLongEdge: Int) {
     HD(1280)
 }
 
+enum class VideoResolutionPref {
+    AUTO_MAX,
+    UHD_4K,
+    FHD_1080,
+    HD_720
+}
+
+enum class VideoQualityTier {
+    STANDARD,
+    HIGH,
+    MAXIMUM
+}
+
 data class WeatherSnapshot(
     val hasData: Boolean = false,
     val temperatureCelsius: Double = 0.0,
@@ -148,7 +161,12 @@ data class WatermarkConfig(
     val showMapThumbnail: Boolean = false,
     val coordFormat: CoordFormat = CoordFormat.DECIMAL,
     val resolutionPreset: ResolutionPreset = ResolutionPreset.MAX,
-    val jpegQuality: Int = 95,
+    val jpegQuality: Int = 98,
+    val saveOriginalPhoto: Boolean = true,
+    val videoResolutionPref: VideoResolutionPref = VideoResolutionPref.AUTO_MAX,
+    val videoTargetFps: Int = 30,
+    val videoQualityTier: VideoQualityTier = VideoQualityTier.HIGH,
+    val videoStabilizationEnabled: Boolean = true,
     val defaultFlashMode: Int = 0,
     val defaultLensFacing: Int = 1,
     val autoLocationEnabled: Boolean = true,

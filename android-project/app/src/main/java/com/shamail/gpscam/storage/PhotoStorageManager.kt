@@ -26,6 +26,8 @@ import com.shamail.gpscam.data.SavedPhotoItem
 import com.shamail.gpscam.data.TemperatureUnit
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
+import com.shamail.gpscam.data.VideoQualityTier
+import com.shamail.gpscam.data.VideoResolutionPref
 import com.shamail.gpscam.data.WatermarkConfig
 import com.shamail.gpscam.data.WatermarkPosition
 import com.shamail.gpscam.data.WatermarkSize
@@ -65,7 +67,14 @@ data class SourceExifSnapshot(
     val isoSpeed: String? = null,
     val focalLength: String? = null,
     val flash: String? = null,
-    val whiteBalance: String? = null
+    val whiteBalance: String? = null,
+    val focalLength35mm: String? = null,
+    val apertureValue: String? = null,
+    val shutterSpeedValue: String? = null,
+    val exposureBias: String? = null,
+    val lensMake: String? = null,
+    val lensModel: String? = null,
+    val digitalZoomRatio: String? = null
 )
 
 data class PhotoEditHistoryEntry(
@@ -131,7 +140,9 @@ data class EditableVideoContext(
 object PhotoStorageManager {
 
     const val SUBFOLDER_NAME = "GpsCamByShamail"
+    const val ORIGINALS_SUBFOLDER_NAME = "GpsCamOriginals"
     const val RELATIVE_PICTURES_PATH = "Pictures/GpsCamByShamail"
+    const val ORIGINALS_RELATIVE_PICTURES_PATH = "Pictures/GpsCamOriginals"
     const val RELATIVE_MOVIES_PATH = "Movies/GpsCamByShamail"
     private const val SOURCE_CACHE_DIR = "watermark_sources"
     private const val VIDEO_SOURCE_CACHE_DIR = "watermark_video_sources"
@@ -307,11 +318,87 @@ object PhotoStorageManager {
                 isoSpeed = exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY),
                 focalLength = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH),
                 flash = exif.getAttribute(ExifInterface.TAG_FLASH),
-                whiteBalance = exif.getAttribute(ExifInterface.TAG_WHITE_BALANCE)
+                whiteBalance = exif.getAttribute(ExifInterface.TAG_WHITE_BALANCE),
+                focalLength35mm = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM),
+                apertureValue = exif.getAttribute(ExifInterface.TAG_APERTURE_VALUE),
+                shutterSpeedValue = exif.getAttribute(ExifInterface.TAG_SHUTTER_SPEED_VALUE),
+                exposureBias = exif.getAttribute(ExifInterface.TAG_EXPOSURE_BIAS_VALUE),
+                lensMake = exif.getAttribute(ExifInterface.TAG_LENS_MAKE),
+                lensModel = exif.getAttribute(ExifInterface.TAG_LENS_MODEL),
+                digitalZoomRatio = exif.getAttribute(ExifInterface.TAG_DIGITAL_ZOOM_RATIO)
             )
         }.getOrElse {
             SourceExifSnapshot(null, null, null)
         }
+    }
+
+    /**
+     * Saves the untouched original camera JPEG bitstream to a separate Pictures/GpsCamOriginals
+     * album without decoding, resizing, watermarking, or re-compressing it.
+     */
+    fun saveOriginalCapturedPhoto(
+        context: Context,
+        rawJpegFile: File,
+        captureMillis: Long
+    ): Uri? {
+        if (!rawJpegFile.exists() || rawJpegFile.length() <= 0L) return null
+        val normalizedMillis = PhotoMetadataEngine.normalizeToSecondMillis(captureMillis)
+        val fileStamp = PhotoMetadataEngine.formatFileStamp(normalizedMillis)
+        val fileName = "SHAMAIL_ORIG_$fileStamp.jpg"
+
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val timeSec = (normalizedMillis / 1000L).coerceAtLeast(1L)
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_PICTURES}/$ORIGINALS_SUBFOLDER_NAME"
+                    )
+                    put(MediaStore.Images.Media.DATE_TAKEN, normalizedMillis)
+                    put(MediaStore.Images.Media.DATE_ADDED, timeSec)
+                    put(MediaStore.Images.Media.DATE_MODIFIED, timeSec)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return@runCatching null
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        rawJpegFile.inputStream().use { input ->
+                            input.copyTo(out)
+                            out.flush()
+                        }
+                    }
+                    val doneValues = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                        put(MediaStore.Images.Media.DATE_TAKEN, normalizedMillis)
+                        put(MediaStore.Images.Media.DATE_MODIFIED, timeSec)
+                    }
+                    resolver.update(uri, doneValues, null, null)
+                    uri
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val picturesRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+                val targetDir = File(picturesRoot, ORIGINALS_SUBFOLDER_NAME)
+                if (!targetDir.exists()) targetDir.mkdirs()
+                val outFile = File(targetDir, fileName)
+                rawJpegFile.copyTo(outFile, overwrite = true)
+                outFile.setLastModified(normalizedMillis)
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(outFile.absolutePath),
+                    arrayOf("image/jpeg"),
+                    null
+                )
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            }
+        }.getOrNull()
     }
 
     fun processAndSaveWatermarkedPhoto(
@@ -325,7 +412,9 @@ object PhotoStorageManager {
         originalCaptureGps: GpsSnapshot? = null,
         originalSourceExif: SourceExifSnapshot? = null,
         sourceDisplayName: String? = null,
-        weatherSnapshot: WeatherSnapshot? = null
+        weatherSnapshot: WeatherSnapshot? = null,
+        rawOriginalFile: File? = null,
+        isFrontCamera: Boolean = false
     ): Uri? {
         val displayedMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             config.resolveTimestampMillis(gps, captureDeviceMillis)
@@ -444,6 +533,8 @@ object PhotoStorageManager {
                 context = context,
                 displayName = fileName,
                 cleanSourceBitmap = sourceBitmap,
+                rawOriginalFile = rawOriginalFile,
+                isFrontCamera = isFrontCamera,
                 config = config,
                 gps = gps,
                 displayMillis = displayedMillis,
@@ -530,8 +621,13 @@ object PhotoStorageManager {
         val existingRecord = loadHistoryRecordByName(context, displayName)
 
         if (cleanImgFile.exists() && cleanMetaFile.exists()) {
-            val cachedBitmap = BitmapFactory.decodeFile(cleanImgFile.absolutePath)
             val parsedMeta = runCatching { JSONObject(cleanMetaFile.readText()) }.getOrNull()
+            val cachedIsFront = parsedMeta?.optBoolean("isFrontCamera", false) ?: false
+            val cachedBitmap = decodeAndOrientTempCapture(
+                tempFile = cleanImgFile,
+                isFrontCamera = cachedIsFront,
+                preset = ResolutionPreset.MAX
+            )
             if (cachedBitmap != null && parsedMeta != null) {
                 val gps = jsonToGps(parsedMeta.optJSONObject("gps"))
                 val cfg = jsonToConfig(parsedMeta.optJSONObject("config"), fallbackConfig)
@@ -1323,6 +1419,13 @@ object PhotoStorageManager {
             if (!originalExif.focalLength.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, originalExif.focalLength)
             if (!originalExif.flash.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_FLASH, originalExif.flash)
             if (!originalExif.whiteBalance.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_WHITE_BALANCE, originalExif.whiteBalance)
+            if (!originalExif.focalLength35mm.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, originalExif.focalLength35mm)
+            if (!originalExif.apertureValue.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_APERTURE_VALUE, originalExif.apertureValue)
+            if (!originalExif.shutterSpeedValue.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_SHUTTER_SPEED_VALUE, originalExif.shutterSpeedValue)
+            if (!originalExif.exposureBias.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_EXPOSURE_BIAS_VALUE, originalExif.exposureBias)
+            if (!originalExif.lensMake.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_LENS_MAKE, originalExif.lensMake)
+            if (!originalExif.lensModel.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_LENS_MODEL, originalExif.lensModel)
+            if (!originalExif.digitalZoomRatio.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_DIGITAL_ZOOM_RATIO, originalExif.digitalZoomRatio)
         } else if (!isGalleryImport) {
             if (!Build.MANUFACTURER.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_MAKE, Build.MANUFACTURER)
             if (!Build.MODEL.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_MODEL, Build.MODEL)
@@ -1669,6 +1772,8 @@ object PhotoStorageManager {
         context: Context,
         displayName: String,
         cleanSourceBitmap: Bitmap,
+        rawOriginalFile: File? = null,
+        isFrontCamera: Boolean = false,
         config: WatermarkConfig,
         gps: GpsSnapshot,
         displayMillis: Long,
@@ -1676,19 +1781,26 @@ object PhotoStorageManager {
         weather: WeatherSnapshot? = null
     ) {
         runCatching {
-            if (cleanSourceBitmap.isRecycled) return@runCatching
             val dir = File(context.filesDir, SOURCE_CACHE_DIR)
             if (!dir.exists()) dir.mkdirs()
 
             val safeKey = sanitizeCacheKey(displayName)
             val imgFile = File(dir, "$safeKey.jpg")
-            FileOutputStream(imgFile).use { out ->
-                cleanSourceBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            if (rawOriginalFile != null && rawOriginalFile.exists() && rawOriginalFile.length() > 0L) {
+                if (rawOriginalFile.absolutePath != imgFile.absolutePath) {
+                    rawOriginalFile.copyTo(imgFile, overwrite = true)
+                }
+            } else {
+                if (cleanSourceBitmap.isRecycled) return@runCatching
+                FileOutputStream(imgFile).use { out ->
+                    cleanSourceBitmap.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                }
             }
 
             val metaJson = JSONObject().apply {
                 put("displayMillis", displayMillis)
                 put("originalCaptureMillis", originalCaptureMillis)
+                put("isFrontCamera", rawOriginalFile != null && rawOriginalFile.exists() && isFrontCamera)
                 put("gps", gpsToJson(gps))
                 put("config", configToJson(config))
                 if (weather != null) {
@@ -1728,6 +1840,11 @@ object PhotoStorageManager {
             put("showLogo", config.showLogo)
             put("coordFormat", config.coordFormat.name)
             put("jpegQuality", config.jpegQuality)
+            put("saveOriginalPhoto", config.saveOriginalPhoto)
+            put("videoResolutionPref", config.videoResolutionPref.name)
+            put("videoTargetFps", config.videoTargetFps)
+            put("videoQualityTier", config.videoQualityTier.name)
+            put("videoStabilizationEnabled", config.videoStabilizationEnabled)
             put("premiumBottomMessageEnabled", config.premiumBottomMessageEnabled)
             put("premiumBottomMessage", config.premiumBottomMessage)
             put("premiumShowWeather", config.premiumShowWeather)
@@ -1829,6 +1946,8 @@ object PhotoStorageManager {
         val posStr = obj.optString("watermarkPosition", fallback.watermarkPosition.name)
         val styleStr = obj.optString("watermarkStyle", fallback.watermarkStyle.name)
         val coordStr = obj.optString("coordFormat", fallback.coordFormat.name)
+        val vidResStr = obj.optString("videoResolutionPref", fallback.videoResolutionPref.name)
+        val vidTierStr = obj.optString("videoQualityTier", fallback.videoQualityTier.name)
         val tempUnitStr = obj.optString("premiumTemperatureUnit", fallback.premiumTemperatureUnit.name)
         val altUnitStr = obj.optString("premiumAltitudeUnit", fallback.premiumAltitudeUnit.name)
         val logoPath = obj.optString("customLogoPath", "").ifBlank { null }
@@ -1849,6 +1968,13 @@ object PhotoStorageManager {
             showLogo = obj.optBoolean("showLogo", fallback.showLogo),
             coordFormat = runCatching { CoordFormat.valueOf(coordStr) }.getOrDefault(fallback.coordFormat),
             jpegQuality = obj.optInt("jpegQuality", fallback.jpegQuality).coerceIn(70, 100),
+            saveOriginalPhoto = obj.optBoolean("saveOriginalPhoto", fallback.saveOriginalPhoto),
+            videoResolutionPref = runCatching { VideoResolutionPref.valueOf(vidResStr) }
+                .getOrDefault(fallback.videoResolutionPref),
+            videoTargetFps = obj.optInt("videoTargetFps", fallback.videoTargetFps),
+            videoQualityTier = runCatching { VideoQualityTier.valueOf(vidTierStr) }
+                .getOrDefault(fallback.videoQualityTier),
+            videoStabilizationEnabled = obj.optBoolean("videoStabilizationEnabled", fallback.videoStabilizationEnabled),
             premiumBottomMessageEnabled = obj.optBoolean(
                 "premiumBottomMessageEnabled",
                 fallback.premiumBottomMessageEnabled
@@ -2023,23 +2149,39 @@ object PhotoStorageManager {
 
         val tempRendered = File(context.cacheDir, "rendered_vid_${System.nanoTime()}.mp4")
         try {
-            val procResult = VideoWatermarkProcessor.processVideo(
-                context = context,
-                sourceFile = sourceFile,
-                sourceUri = sourceUri,
-                outputFile = tempRendered,
-                config = config,
-                gps = primaryGps,
-                gpsTimeline = effectiveTimeline,
-                logoBitmap = logoBitmap,
-                baseTimestampMillis = displayedMillis,
-                replaceExistingWatermark = replaceExistingWatermark,
-                oldGpsForRemoval = oldGpsForRemoval,
-                weatherSnapshot = resolvedWeather,
-                onProgress = onProgress
-            )
-            if (!procResult.success || !tempRendered.exists() || tempRendered.length() < 1024L) {
-                return null
+            val durationMs: Long
+            if (!config.showWatermark && !replaceExistingWatermark && sourceFile != null && sourceFile.exists()) {
+                // Skip unnecessary transcode/re-encoding when watermark is off
+                sourceFile.copyTo(tempRendered, overwrite = true)
+                Mp4MetadataUpdater.writeMetadata(
+                    mp4File = tempRendered,
+                    creationMillis = displayedMillis,
+                    latitude = if (primaryGps.hasFix) primaryGps.latitude else null,
+                    longitude = if (primaryGps.hasFix) primaryGps.longitude else null
+                )
+                durationMs = Mp4MetadataUpdater.readMetadata(tempRendered).durationMillis
+                onProgress?.invoke(1f)
+            } else {
+                val procResult = VideoWatermarkProcessor.processVideo(
+                    context = context,
+                    sourceFile = sourceFile,
+                    sourceUri = sourceUri,
+                    outputFile = tempRendered,
+                    config = config,
+                    gps = primaryGps,
+                    gpsTimeline = effectiveTimeline,
+                    logoBitmap = logoBitmap,
+                    baseTimestampMillis = displayedMillis,
+                    replaceExistingWatermark = replaceExistingWatermark,
+                    oldGpsForRemoval = oldGpsForRemoval,
+                    weatherSnapshot = resolvedWeather,
+                    qualityTier = config.videoQualityTier,
+                    onProgress = onProgress
+                )
+                if (!procResult.success || !tempRendered.exists() || tempRendered.length() < 1024L) {
+                    return null
+                }
+                durationMs = procResult.durationMillis
             }
 
             val savedUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -2058,7 +2200,7 @@ object PhotoStorageManager {
                     gpsTimeline = effectiveTimeline,
                     displayMillis = displayedMillis,
                     originalCaptureMillis = displayedMillis,
-                    durationMillis = procResult.durationMillis,
+                    durationMillis = durationMs,
                     weather = resolvedWeather
                 )
             }

@@ -125,6 +125,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-video:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
+    implementation("androidx.camera:camera-extensions:$cameraxVersion")
 
     // Google Play Services Fused Location Provider & Maps SDK for Android (19.2.0+ required for MapsApiSettings)
     implementation("com.google.android.gms:play-services-location:21.3.0")
