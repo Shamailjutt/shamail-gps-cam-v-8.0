@@ -718,7 +718,13 @@ class PostCaptureEditActivity : AppCompatActivity() {
 
         lifecycleScope.launch(Dispatchers.IO) {
             val finalWeather = resolveWeatherForState(finalConfig, finalGps, targetMillis)
+            val rawExif = PhotoStorageManager.readSourcePhotoExif(
+                context = this@PostCaptureEditActivity,
+                uri = android.net.Uri.fromFile(file),
+                filePath = file.absolutePath
+            )
             val fullResBitmap = BitmapFactory.decodeFile(file.absolutePath)
+            var cleanBackupFailed = false
             val savedUri = if (fullResBitmap != null) {
                 val uri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
                     context = this@PostCaptureEditActivity,
@@ -729,7 +735,9 @@ class PostCaptureEditActivity : AppCompatActivity() {
                     isGalleryImport = false,
                     hasCustomOverrides = hasCustomLocation,
                     originalCaptureGps = capturedOriginalGps,
-                    weatherSnapshot = finalWeather
+                    originalSourceExif = rawExif,
+                    weatherSnapshot = finalWeather,
+                    onCleanBackupFailed = { cleanBackupFailed = true }
                 )
                 fullResBitmap.recycle()
                 uri
@@ -741,10 +749,15 @@ class PostCaptureEditActivity : AppCompatActivity() {
             withContext(Dispatchers.Main) {
                 isSaving = false
                 if (savedUri != null) {
+                    val msg = if (cleanBackupFailed) {
+                        "Saved watermarked photo (warning: clean original backup failed)"
+                    } else {
+                        "Saved watermarked photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}"
+                    }
                     Toast.makeText(
                         this@PostCaptureEditActivity,
-                        "Saved watermarked photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}",
-                        Toast.LENGTH_SHORT
+                        msg,
+                        if (cleanBackupFailed) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
                     ).show()
                     setResult(RESULT_OK)
                     finish()

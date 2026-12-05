@@ -977,6 +977,7 @@ class MainActivity : AppCompatActivity() {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     lifecycleScope.launch(Dispatchers.IO) {
+                        PhotoStorageManager.cleanupStaleTempFiles(this@MainActivity)
                         var editorTempFile: File? = null
                         var directSavedUri: Uri? = null
                         try {
@@ -996,10 +997,16 @@ class MainActivity : AppCompatActivity() {
                                     FileOutputStream(tempOut).use { out ->
                                         oriented.compress(
                                             Bitmap.CompressFormat.JPEG,
-                                            capturedConfig.jpegQuality.coerceIn(70, 100),
+                                            100,
                                             out
                                         )
                                     }
+                                    PhotoStorageManager.applyCleanOriginalExifToFile(
+                                        filePath = tempOut.absolutePath,
+                                        originalExif = rawSourceExif,
+                                        originalCaptureMillis = captureMomentMillis,
+                                        originalGps = capturedGps
+                                    )
                                     editorTempFile = tempOut
                                 } else {
                                     directSavedUri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
@@ -1008,6 +1015,7 @@ class MainActivity : AppCompatActivity() {
                                         config = capturedConfig,
                                         gps = capturedGps,
                                         captureDeviceMillis = captureMomentMillis,
+                                        originalCaptureGps = capturedGps,
                                         originalSourceExif = rawSourceExif,
                                         weatherSnapshot = capturedWeather
                                     )

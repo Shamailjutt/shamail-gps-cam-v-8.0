@@ -112,7 +112,8 @@ data class EditablePhotoContext(
     val cameraMake: String?,
     val cameraModel: String?,
     val weather: WeatherSnapshot? = null,
-    val cleanBlobId: String? = null
+    val cleanBlobId: String? = null,
+    val isAlreadyWatermarked: Boolean = false
 )
 
 data class EditableVideoContext(
@@ -333,7 +334,9 @@ object PhotoStorageManager {
         weatherSnapshot: WeatherSnapshot? = null,
         forceOpaqueBackground: Boolean = false,
         persistCleanSource: Boolean = true,
-        existingCleanBlobId: String? = null
+        existingCleanBlobId: String? = null,
+        cleanOriginalSourceBitmap: Bitmap? = null,
+        onCleanBackupFailed: (() -> Unit)? = null
     ): Uri? {
         val displayedMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             config.resolveTimestampMillis(gps, captureDeviceMillis)
@@ -450,22 +453,45 @@ object PhotoStorageManager {
 
         if (savedUri != null) {
             val actualFileName = queryMediaStoreDisplayName(context, savedUri)?.takeIf { it.isNotBlank() } ?: fileName
+            val existingSourceRecord = sourceDisplayName?.let { loadHistoryRecordByName(context, it) }
+            val preservedOrigMillis = existingSourceRecord?.originalCaptureMillis
+                ?: (if (isGalleryImport || existingCleanBlobId != null) originalSourceExif?.dateTimeMillis else null)
+                ?: effectiveOriginalMillis
+            val preservedOrigGps = if (existingSourceRecord?.originalLatitude != null &&
+                existingSourceRecord.originalLongitude != null
+            ) {
+                GpsSnapshot(
+                    hasFix = true,
+                    latitude = existingSourceRecord.originalLatitude,
+                    longitude = existingSourceRecord.originalLongitude,
+                    gpsTimestampMillis = preservedOrigMillis,
+                    locationSource = LocationSource.LIVE_GPS
+                )
+            } else {
+                effectiveOriginalGps
+            }
             if (persistCleanSource) {
-                persistCleanSourceBackup(
+                val backupBitmap = cleanOriginalSourceBitmap?.takeIf { !it.isRecycled } ?: sourceBitmap
+                val backupOk = persistCleanSourceBackup(
                     context = context,
                     displayName = actualFileName,
-                    cleanSourceBitmap = sourceBitmap,
+                    cleanSourceBitmap = backupBitmap,
                     config = config,
                     gps = gps,
                     displayMillis = displayedMillis,
-                    originalCaptureMillis = effectiveOriginalMillis,
+                    originalCaptureMillis = preservedOrigMillis,
                     weather = resolvedWeather,
-                    existingCleanBlobId = existingCleanBlobId
+                    existingCleanBlobId = existingCleanBlobId,
+                    originalSourceExif = originalSourceExif,
+                    originalCaptureGps = preservedOrigGps
                 )
+                if (!backupOk) {
+                    Log.w("ShamailMeta", "Clean original backup could not be persisted for $actualFileName")
+                    onCleanBackupFailed?.invoke()
+                }
             }
 
             val historyEntries = mutableListOf<PhotoEditHistoryEntry>()
-            val existingSourceRecord = sourceDisplayName?.let { loadHistoryRecordByName(context, it) }
             if (existingSourceRecord != null) {
                 historyEntries.addAll(existingSourceRecord.history)
             }
@@ -499,8 +525,7 @@ object PhotoStorageManager {
             val record = PhotoMetadataRecord(
                 fileName = actualFileName,
                 sourcePhotoName = existingSourceRecord?.sourcePhotoName ?: sourceDisplayName,
-                originalCaptureMillis = existingSourceRecord?.originalCaptureMillis
-                    ?: (if (isGalleryImport) originalSourceExif?.dateTimeMillis else captureDeviceMillis),
+                originalCaptureMillis = preservedOrigMillis,
                 originalLatitude = existingSourceRecord?.originalLatitude
                     ?: if (effectiveOriginalGps.hasFix) effectiveOriginalGps.latitude else null,
                 originalLongitude = existingSourceRecord?.originalLongitude
@@ -564,6 +589,7 @@ object PhotoStorageManager {
             "originalCaptureMillis",
             existingRecord?.originalCaptureMillis ?: sourceExif.dateTimeMillis ?: storedDisplayMillis
         )
+        val mergedExif = mergeStoredOriginalExif(sourceExif, parsedMeta.optJSONObject("originalExif"))
         return EditablePhotoContext(
             sourceBitmap = cachedBitmap,
             gps = gps,
@@ -572,11 +598,12 @@ object PhotoStorageManager {
             originalCaptureMillis = storedCaptureMillis,
             originalSourceName = resolvedName,
             hasCleanOriginal = true,
-            sourceExif = sourceExif,
-            cameraMake = sourceExif.make,
-            cameraModel = sourceExif.model,
+            sourceExif = mergedExif,
+            cameraMake = mergedExif.make,
+            cameraModel = mergedExif.model,
             weather = storedWeather,
-            cleanBlobId = blobId
+            cleanBlobId = blobId,
+            isAlreadyWatermarked = false
         )
     }
 
@@ -713,6 +740,7 @@ object PhotoStorageManager {
             "originalCaptureMillis",
             existingRecord?.originalCaptureMillis ?: sourceExif.dateTimeMillis ?: storedDisplayMillis
         )
+        val mergedExif = mergeStoredOriginalExif(sourceExif, chosenMeta.optJSONObject("originalExif"))
         return EditablePhotoContext(
             sourceBitmap = cleanBitmap,
             gps = gps,
@@ -721,11 +749,12 @@ object PhotoStorageManager {
             originalCaptureMillis = storedCaptureMillis,
             originalSourceName = bestDisplayName,
             hasCleanOriginal = true,
-            sourceExif = sourceExif,
-            cameraMake = sourceExif.make,
-            cameraModel = sourceExif.model,
+            sourceExif = mergedExif,
+            cameraMake = mergedExif.make,
+            cameraModel = mergedExif.model,
             weather = storedWeather,
-            cleanBlobId = bestBlobId
+            cleanBlobId = bestBlobId,
+            isAlreadyWatermarked = false
         )
     }
 
@@ -834,6 +863,10 @@ object PhotoStorageManager {
         val origMillis = existingRecord?.originalCaptureMillis
             ?: sourceExif.dateTimeMillis
             ?: System.currentTimeMillis()
+        val alreadyWatermarked = displayName.startsWith("SHAMAIL_GPS_", ignoreCase = true) ||
+            sourceExif.software?.contains("SHAMAIL", ignoreCase = true) == true ||
+            sourceExif.artist == PhotoMetadataEngine.ARTIST_NAME ||
+            existingRecord != null
 
         return EditablePhotoContext(
             sourceBitmap = decoded,
@@ -845,7 +878,8 @@ object PhotoStorageManager {
             hasCleanOriginal = false,
             sourceExif = sourceExif,
             cameraMake = sourceExif.make,
-            cameraModel = sourceExif.model
+            cameraModel = sourceExif.model,
+            isAlreadyWatermarked = alreadyWatermarked
         )
     }
 
@@ -950,7 +984,8 @@ object PhotoStorageManager {
                     displayMillis = normalizedEditedMillis,
                     originalCaptureMillis = editable.originalCaptureMillis,
                     weather = resolvedWeather,
-                    existingCleanBlobId = editable.cleanBlobId
+                    existingCleanBlobId = editable.cleanBlobId,
+                    originalSourceExif = editable.sourceExif
                 )
             }
 
@@ -1992,6 +2027,97 @@ object PhotoStorageManager {
         return total / 16f
     }
 
+    fun cleanupStaleTempFiles(context: Context, maxAgeMillis: Long = 24L * 60L * 60L * 1000L) {
+        runCatching {
+            val cutoff = System.currentTimeMillis() - maxAgeMillis
+            val prefixes = listOf("raw_capture_", "edit_capture_", "shamail_export_", "shamail_verify_", "probe_vid_", "rendered_vid_")
+            context.cacheDir.listFiles()?.forEach { f ->
+                if (f.isFile && prefixes.any { f.name.startsWith(it) } && f.lastModified() in 1 until cutoff) {
+                    f.delete()
+                }
+            }
+        }
+    }
+
+    fun applyCleanOriginalExifToFile(
+        filePath: String,
+        originalExif: SourceExifSnapshot?,
+        originalCaptureMillis: Long?,
+        originalGps: GpsSnapshot?
+    ) {
+        runCatching {
+            val exif = ExifInterface(filePath)
+            if (originalExif != null) {
+                if (!originalExif.make.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_MAKE, originalExif.make)
+                if (!originalExif.model.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_MODEL, originalExif.model)
+                if (!originalExif.exposureTime.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, originalExif.exposureTime)
+                if (!originalExif.fNumber.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_F_NUMBER, originalExif.fNumber)
+                if (!originalExif.isoSpeed.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, originalExif.isoSpeed)
+                if (!originalExif.focalLength.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, originalExif.focalLength)
+                if (!originalExif.flash.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_FLASH, originalExif.flash)
+                if (!originalExif.whiteBalance.isNullOrBlank()) exif.setAttribute(ExifInterface.TAG_WHITE_BALANCE, originalExif.whiteBalance)
+            }
+            val effectiveMillis = originalExif?.dateTimeMillis ?: originalCaptureMillis
+            if (effectiveMillis != null && effectiveMillis > 0L) {
+                val normMs = PhotoMetadataEngine.normalizeToSecondMillis(effectiveMillis)
+                val ts = PhotoMetadataEngine.formatExifTimestamp(normMs)
+                val off = PhotoMetadataEngine.formatExifOffset(normMs)
+                exif.setAttribute(ExifInterface.TAG_DATETIME, ts)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, ts)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, ts)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME, off)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, off)
+                exif.setAttribute(ExifInterface.TAG_OFFSET_TIME_DIGITIZED, off)
+            }
+            val origLat = when {
+                originalGps != null && originalGps.hasFix -> originalGps.latitude
+                originalExif?.latitude != null -> originalExif.latitude
+                else -> null
+            }
+            val origLon = when {
+                originalGps != null && originalGps.hasFix -> originalGps.longitude
+                originalExif?.longitude != null -> originalExif.longitude
+                else -> null
+            }
+            if (origLat != null && origLon != null && origLat.isFinite() && origLon.isFinite()) {
+                exif.setLatLong(origLat, origLon)
+            }
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            exif.saveAttributes()
+        }
+    }
+
+    private fun sourceExifToJson(exif: SourceExifSnapshot?): JSONObject? {
+        if (exif == null) return null
+        return JSONObject().apply {
+            if (exif.dateTimeMillis != null) put("dateTimeMillis", exif.dateTimeMillis)
+            if (exif.latitude != null) put("latitude", exif.latitude)
+            if (exif.longitude != null) put("longitude", exif.longitude)
+            if (!exif.make.isNullOrBlank()) put("make", exif.make)
+            if (!exif.model.isNullOrBlank()) put("model", exif.model)
+            if (!exif.exposureTime.isNullOrBlank()) put("exposureTime", exif.exposureTime)
+            if (!exif.fNumber.isNullOrBlank()) put("fNumber", exif.fNumber)
+            if (!exif.isoSpeed.isNullOrBlank()) put("isoSpeed", exif.isoSpeed)
+            if (!exif.focalLength.isNullOrBlank()) put("focalLength", exif.focalLength)
+            if (!exif.flash.isNullOrBlank()) put("flash", exif.flash)
+            if (!exif.whiteBalance.isNullOrBlank()) put("whiteBalance", exif.whiteBalance)
+        }
+    }
+
+    private fun mergeStoredOriginalExif(current: SourceExifSnapshot, storedObj: JSONObject?): SourceExifSnapshot {
+        if (storedObj == null) return current
+        return current.copy(
+            make = current.make ?: storedObj.optString("make").ifBlank { null },
+            model = current.model ?: storedObj.optString("model").ifBlank { null },
+            exposureTime = current.exposureTime ?: storedObj.optString("exposureTime").ifBlank { null },
+            fNumber = current.fNumber ?: storedObj.optString("fNumber").ifBlank { null },
+            isoSpeed = current.isoSpeed ?: storedObj.optString("isoSpeed").ifBlank { null },
+            focalLength = current.focalLength ?: storedObj.optString("focalLength").ifBlank { null },
+            flash = current.flash ?: storedObj.optString("flash").ifBlank { null },
+            whiteBalance = current.whiteBalance ?: storedObj.optString("whiteBalance").ifBlank { null }
+        )
+    }
+
     private fun persistCleanSourceBackup(
         context: Context,
         displayName: String,
@@ -2001,25 +2127,48 @@ object PhotoStorageManager {
         displayMillis: Long,
         originalCaptureMillis: Long,
         weather: WeatherSnapshot? = null,
-        existingCleanBlobId: String? = null
-    ) {
-        runCatching {
-            if (cleanSourceBitmap.isRecycled) return@runCatching
+        existingCleanBlobId: String? = null,
+        originalSourceExif: SourceExifSnapshot? = null,
+        originalCaptureGps: GpsSnapshot? = null
+    ): Boolean {
+        return runCatching {
+            if (cleanSourceBitmap.isRecycled) return@runCatching false
             val dir = File(context.filesDir, SOURCE_CACHE_DIR)
-            if (!dir.exists()) dir.mkdirs()
+            if (!dir.exists() && !dir.mkdirs() && !dir.exists()) return@runCatching false
             val blobsDir = File(dir, SOURCE_BLOBS_SUBDIR)
-            if (!blobsDir.exists()) blobsDir.mkdirs()
+            if (!blobsDir.exists() && !blobsDir.mkdirs() && !blobsDir.exists()) return@runCatching false
 
-            val resolvedBlobId = existingCleanBlobId
-                ?.takeIf { it.isNotBlank() && File(blobsDir, "$it.jpg").exists() }
-                ?: run {
-                    val newId = "blob_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
-                    val blobFile = File(blobsDir, "$newId.jpg")
-                    FileOutputStream(blobFile).use { out ->
-                        cleanSourceBitmap.compress(Bitmap.CompressFormat.JPEG, 100, out)
-                    }
-                    newId
+            val existingValidBlobId = existingCleanBlobId
+                ?.takeIf { it.isNotBlank() && File(blobsDir, "$it.jpg").let { f -> f.exists() && f.length() > 0L } }
+
+            val resolvedBlobId = existingValidBlobId ?: run {
+                val newId = "blob_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+                val blobFile = File(blobsDir, "$newId.jpg")
+                val tmpBlob = File(blobsDir, "$newId.jpg.tmp")
+                var compressed = false
+                FileOutputStream(tmpBlob).use { out ->
+                    compressed = cleanSourceBitmap.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                    out.flush()
                 }
+                if (!compressed || !tmpBlob.exists() || tmpBlob.length() <= 0L) {
+                    tmpBlob.delete()
+                    return@runCatching false
+                }
+                applyCleanOriginalExifToFile(
+                    filePath = tmpBlob.absolutePath,
+                    originalExif = originalSourceExif,
+                    originalCaptureMillis = originalCaptureMillis,
+                    originalGps = originalCaptureGps
+                )
+                if (!tmpBlob.renameTo(blobFile)) {
+                    tmpBlob.copyTo(blobFile, overwrite = true)
+                    tmpBlob.delete()
+                }
+                if (!blobFile.exists() || blobFile.length() <= 0L) {
+                    return@runCatching false
+                }
+                newId
+            }
 
             val topSig = computeTopRegionSignature(cleanSourceBitmap)
             val safeKey = sanitizeCacheKey(displayName)
@@ -2037,11 +2186,18 @@ object PhotoStorageManager {
                 put("originalCaptureMillis", originalCaptureMillis)
                 put("gps", gpsToJson(gps))
                 put("config", configToJson(config))
+                sourceExifToJson(originalSourceExif)?.let { put("originalExif", it) }
                 if (weather != null) {
                     put("weather", OpenMeteoWeatherProvider.weatherToJson(weather))
                 }
             }
-            File(dir, "$safeKey.json").writeText(metaJson.toString())
+            val finalMetaFile = File(dir, "$safeKey.json")
+            val tmpMetaFile = File(dir, "$safeKey.json.tmp")
+            tmpMetaFile.writeText(metaJson.toString())
+            if (!tmpMetaFile.renameTo(finalMetaFile)) {
+                finalMetaFile.writeText(metaJson.toString())
+                tmpMetaFile.delete()
+            }
 
             val metaFiles = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
                 ?.sortedByDescending { it.lastModified() }
@@ -2067,7 +2223,8 @@ object PhotoStorageManager {
                     }
                 }
             }
-        }
+            true
+        }.getOrElse { false }
     }
 
     private fun configToJson(config: WatermarkConfig): JSONObject {

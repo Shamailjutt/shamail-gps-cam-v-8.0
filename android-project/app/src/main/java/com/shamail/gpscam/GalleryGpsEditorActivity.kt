@@ -448,6 +448,9 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                         }
                         binding.emptyGalleryPrompt.visibility = View.GONE
                         renderLiveWatermarkedPreview()
+                        if (selectedIsAlreadyWatermarkedShamailPhoto && !selectedHasCleanOriginal) {
+                            showLegacyWatermarkedPhotoAlert()
+                        }
                     } else {
                         Toast.makeText(
                             this@GalleryGpsEditorActivity,
@@ -458,6 +461,17 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun showLegacyWatermarkedPhotoAlert() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Clean Original Unavailable")
+            .setMessage(
+                "This photo already contains an embedded GPS watermark and no saved unwatermarked original was found. " +
+                    "To prevent double or overlapping watermarks, this photo cannot be re-watermarked. Please select an unwatermarked photo or a capture with a saved original."
+            )
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun populateInitialControls() {
@@ -1074,11 +1088,15 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
         val targetMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             cfgSnap.resolveTimestampMillis(gpsSnap, nowMs)
         )
+        if (!selectedIsVideo && selectedIsAlreadyWatermarkedShamailPhoto && !selectedHasCleanOriginal) {
+            previewRenderJob?.cancel()
+            binding.ivGalleryWatermarkedPreview.setImageBitmap(base)
+            return
+        }
+
         val shouldReplaceVideo = selectedIsVideo &&
             (selectedDisplayName?.startsWith("SHAMAIL_VID_", ignoreCase = true) == true)
-        val forceOpaquePhotoBg = !selectedIsVideo &&
-            selectedIsAlreadyWatermarkedShamailPhoto &&
-            !selectedHasCleanOriginal
+        val forceOpaquePhotoBg = false
 
         if (selectedIsVideo && binding.vvGalleryVideo.isPlaying) {
             binding.vvGalleryVideo.pause()
@@ -1257,8 +1275,14 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
 
         val isShamailPhoto = selectedIsAlreadyWatermarkedShamailPhoto ||
             (selectedDisplayName?.startsWith("SHAMAIL_GPS_", ignoreCase = true) == true)
-        val forceOpaquePhotoBg = isShamailPhoto && !selectedHasCleanOriginal
-        val persistClean = !isShamailPhoto || selectedHasCleanOriginal
+        if (isShamailPhoto && !selectedHasCleanOriginal) {
+            isSaving = false
+            binding.btnSaveGalleryGpsTop.isEnabled = true
+            binding.btnSaveGalleryGpsBottom.isEnabled = true
+            showLegacyWatermarkedPhotoAlert()
+            return
+        }
+
         val exportCleanName = selectedCleanSourceName ?: selectedDisplayName
         val exportBlobId = selectedCleanBlobId
 
@@ -1280,17 +1304,34 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                     preset = ResolutionPreset.MAX
                 )
             } else null
-            val fullResBitmap = fullResCleanCtx?.sourceBitmap
+            val cleanMaxBitmap = fullResCleanCtx?.sourceBitmap
                 ?: fullResBlobBitmap
                 ?: PhotoStorageManager.decodeGalleryUriBitmap(
                     context = this@GalleryGpsEditorActivity,
                     sourceUri = sourceUri,
-                    preset = exportCfg.resolutionPreset
+                    preset = ResolutionPreset.MAX
                 )
-            val savedUri = if (fullResBitmap != null) {
+            val exportSourceBitmap = if (cleanMaxBitmap != null && exportCfg.resolutionPreset.maxLongEdge > 0) {
+                val longEdge = maxOf(cleanMaxBitmap.width, cleanMaxBitmap.height)
+                if (longEdge > exportCfg.resolutionPreset.maxLongEdge) {
+                    val scale = exportCfg.resolutionPreset.maxLongEdge.toFloat() / longEdge.toFloat()
+                    Bitmap.createScaledBitmap(
+                        cleanMaxBitmap,
+                        (cleanMaxBitmap.width * scale).toInt().coerceAtLeast(1),
+                        (cleanMaxBitmap.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    cleanMaxBitmap
+                }
+            } else {
+                cleanMaxBitmap
+            }
+            var cleanBackupFailed = false
+            val savedUri = if (exportSourceBitmap != null && cleanMaxBitmap != null) {
                 val uri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
                     context = this@GalleryGpsEditorActivity,
-                    sourceBitmap = fullResBitmap,
+                    sourceBitmap = exportSourceBitmap,
                     config = exportCfg,
                     gps = exportGps,
                     captureDeviceMillis = exportMillis,
@@ -1299,11 +1340,18 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                     originalSourceExif = origExif,
                     sourceDisplayName = exportCleanName,
                     weatherSnapshot = exportWeather,
-                    forceOpaqueBackground = forceOpaquePhotoBg,
-                    persistCleanSource = persistClean,
-                    existingCleanBlobId = exportBlobId
+                    forceOpaqueBackground = false,
+                    persistCleanSource = true,
+                    existingCleanBlobId = exportBlobId,
+                    cleanOriginalSourceBitmap = cleanMaxBitmap,
+                    onCleanBackupFailed = { cleanBackupFailed = true }
                 )
-                fullResBitmap.recycle()
+                if (exportSourceBitmap != cleanMaxBitmap && !exportSourceBitmap.isRecycled) {
+                    exportSourceBitmap.recycle()
+                }
+                if (!cleanMaxBitmap.isRecycled) {
+                    cleanMaxBitmap.recycle()
+                }
                 uri
             } else {
                 null
@@ -1315,9 +1363,14 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 binding.btnSaveGalleryGpsBottom.isEnabled = true
 
                 if (savedUri != null) {
+                    val msg = if (cleanBackupFailed) {
+                        "Saved GPS photo (warning: clean original backup failed)"
+                    } else {
+                        "Saved new GPS photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}"
+                    }
                     Toast.makeText(
                         this@GalleryGpsEditorActivity,
-                        "Saved new GPS photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}",
+                        msg,
                         Toast.LENGTH_LONG
                     ).show()
                     setResult(RESULT_OK)

@@ -383,8 +383,24 @@ class PhotoDetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun showMissingCleanOriginalDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Clean Original Unavailable")
+            .setMessage(
+                "This older photo already contains an embedded watermark and has no saved unwatermarked original. " +
+                    "To prevent double or overlapping watermarks, its existing image and metadata have been preserved untouched."
+            )
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
     private fun startDateTimeEditFlow() {
         ensureAnyContextLoaded { _, origMillis ->
+            val ctx = editableContext
+            if (!isVideo && ctx != null && !ctx.hasCleanOriginal && ctx.isAlreadyWatermarked) {
+                showMissingCleanOriginalDialog()
+                return@ensureAnyContextLoaded
+            }
             val appCfg = prefs.loadConfig()
             SequentialDateTimePicker.launch(
                 activity = this,
@@ -406,6 +422,11 @@ class PhotoDetailActivity : AppCompatActivity() {
 
     private fun startLocationChangeFlow() {
         ensureAnyContextLoaded { origGps, origMillis ->
+            val ctx = editableContext
+            if (!isVideo && ctx != null && !ctx.hasCleanOriginal && ctx.isAlreadyWatermarked) {
+                showMissingCleanOriginalDialog()
+                return@ensureAnyContextLoaded
+            }
             val currentGps = pendingEditedGps ?: origGps
             val options = arrayOf(
                 "Pick on Map / Search Place",
@@ -773,11 +794,13 @@ class PhotoDetailActivity : AppCompatActivity() {
         }
 
         val ctx = editableContext ?: return
-        val previewCfg = ctx.config.copy(
+        if (!ctx.hasCleanOriginal && ctx.isAlreadyWatermarked) {
+            showMissingCleanOriginalDialog()
+            return
+        }
+        val previewCfg = appCfg.copy(
             timestampMode = TimestampMode.MANUAL,
             manualTimestampMillis = normalizedMillis,
-            is24HourFormat = appCfg.is24HourFormat,
-            dateFormatPattern = appCfg.dateFormatPattern,
             showWatermark = true
         )
 
@@ -937,6 +960,10 @@ class PhotoDetailActivity : AppCompatActivity() {
         }
 
         val ctx = editableContext ?: return
+        if (!ctx.hasCleanOriginal && ctx.isAlreadyWatermarked) {
+            showMissingCleanOriginalDialog()
+            return
+        }
         val editedMillis = pendingEditedMillis ?: ctx.originalDisplayMillis
         val editedGps = pendingEditedGps ?: ctx.gps
 
@@ -955,7 +982,7 @@ class PhotoDetailActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             val savedPair = PhotoStorageManager.saveEditedDateTimeCopy(
                 context = this@PhotoDetailActivity,
-                editable = ctx,
+                editable = ctx.copy(config = appCfg),
                 editedMillis = editedMillis,
                 is24HourFormat = appCfg.is24HourFormat,
                 dateFormatPattern = appCfg.dateFormatPattern,
@@ -980,6 +1007,7 @@ class PhotoDetailActivity : AppCompatActivity() {
                     pendingEditedMillis = null
                     pendingEditedGps = null
                     pendingEditedWeather = null
+                    hasPendingLocationChange = false
                     binding.layoutPreviewConfirmBar.visibility = View.GONE
                     refreshHeaderAndPhotoView()
 
