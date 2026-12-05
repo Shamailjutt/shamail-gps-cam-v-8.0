@@ -193,6 +193,8 @@ data class WatermarkConfig(
 
     fun isCustomTimestamp(): Boolean = timestampMode == TimestampMode.MANUAL
 
+    fun shouldOpenEditorAfterCapture(isAdmin: Boolean): Boolean = openEditorAfterCapture && isAdmin
+
     fun formatTimestamp(gps: GpsSnapshot, nowMillis: Long = System.currentTimeMillis()): String {
         val targetMillis = resolveTimestampMillis(gps, nowMillis)
         val timePattern = if (is24HourFormat) "HH:mm:ss" else "hh:mm:ss a"

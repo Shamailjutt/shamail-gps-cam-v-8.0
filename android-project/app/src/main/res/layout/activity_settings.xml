@@ -237,14 +237,53 @@
                         android:textSize="12sp" />
                 </RadioGroup>
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchPostCaptureReview"
+                <LinearLayout
+                    android:id="@+id/rowPostCaptureReview"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Open Edit Date, Time &amp; GPS After Auto-Saving Photo"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card_elevated"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="12dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="12dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="Open Edit Screen After Capture"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:lineSpacingExtra="2dp"
+                            android:text="Automatically open the Edit Date, Time &amp; GPS screen after capturing and saving a photograph."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchPostCaptureReview"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:contentDescription="Open Edit Screen After Capture"
+                        app:thumbTint="@color/switch_thumb_ice_blue"
+                        app:trackDecorationTint="@color/navy_border"
+                        app:trackTint="@color/switch_track_midnight_blue" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- C. GPS & Location Settings -->

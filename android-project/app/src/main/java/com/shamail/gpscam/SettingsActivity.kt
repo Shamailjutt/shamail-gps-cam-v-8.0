@@ -118,6 +118,13 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        if (::prefs.isInitialized && AuthManager.isAdmin(this)) {
+            prefs.saveConfig(config)
+        }
+    }
+
     private fun setupSpinners() {
         val dateAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, dateFormats)
         binding.spinnerDateFormat.adapter = dateAdapter
@@ -267,8 +274,13 @@ class SettingsActivity : AppCompatActivity() {
             refreshPreview()
         }
 
+        binding.rowPostCaptureReview.setOnClickListener {
+            binding.switchPostCaptureReview.toggle()
+        }
+
         binding.switchPostCaptureReview.setOnCheckedChangeListener { _, isChecked ->
             config = config.copy(openEditorAfterCapture = isChecked)
+            prefs.saveConfig(config)
         }
 
         binding.rgDefaultFlash.setOnCheckedChangeListener { _, checkedId ->

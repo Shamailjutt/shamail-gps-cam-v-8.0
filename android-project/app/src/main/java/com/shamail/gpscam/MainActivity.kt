@@ -1086,7 +1086,7 @@ class MainActivity : AppCompatActivity() {
         }
         val isFront = lensFacing == CameraSelector.LENS_FACING_FRONT
 
-        val rawTempFile = File(cacheDir, "raw_capture_$captureMomentMillis.jpg")
+        val rawTempFile = File(cacheDir, "raw_capture_${captureMomentMillis}_${System.nanoTime()}.jpg")
         val outputOptions = ImageCapture.OutputFileOptions.Builder(rawTempFile).build()
 
         capture.takePicture(
@@ -1156,8 +1156,7 @@ class MainActivity : AppCompatActivity() {
                         weatherSnapshot = capturedWeather
                     )
                     if (saveResult != null &&
-                        capturedConfig.openEditorAfterCapture &&
-                        AuthManager.isAdmin(this@MainActivity) &&
+                        capturedConfig.shouldOpenEditorAfterCapture(AuthManager.isAdmin(this@MainActivity)) &&
                         saveResult.cleanBlobId.isNullOrBlank()
                     ) {
                         val tempOut = File(cacheDir, "edit_capture_$captureMomentMillis.jpg")
@@ -1186,10 +1185,15 @@ class MainActivity : AppCompatActivity() {
                 isCapturingPhoto = false
                 binding.btnCapture.isEnabled = true
 
+                if (isFinishing || isDestroyed) {
+                    fallbackTempFile?.let { runCatching { if (it.exists()) it.delete() } }
+                    return@withContext
+                }
+
                 val completed = saveResult
                 if (completed != null) {
                     refreshGalleryBadge()
-                    if (capturedConfig.openEditorAfterCapture && AuthManager.isAdmin(this@MainActivity)) {
+                    if (capturedConfig.shouldOpenEditorAfterCapture(AuthManager.isAdmin(this@MainActivity))) {
                         val editIntent = Intent(this@MainActivity, PostCaptureEditActivity::class.java).apply {
                             putExtra("saved_photo_uri", completed.uri.toString())
                             putExtra("saved_photo_name", completed.displayName)
@@ -1220,7 +1224,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         Toast.makeText(
                             this@MainActivity,
-                            "Saved GPS photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}",
+                            "Photo saved successfully",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -1353,7 +1357,7 @@ class MainActivity : AppCompatActivity() {
                         return@start
                     }
 
-                    if (capturedConfig.openEditorAfterCapture && AuthManager.isAdmin(this)) {
+                    if (capturedConfig.shouldOpenEditorAfterCapture(AuthManager.isAdmin(this))) {
                         val editIntent = Intent(this@MainActivity, PostCaptureEditActivity::class.java).apply {
                             putExtra("temp_video_path", rawTempVid.absolutePath)
                             putExtra("capture_millis", captureMomentMillis)
