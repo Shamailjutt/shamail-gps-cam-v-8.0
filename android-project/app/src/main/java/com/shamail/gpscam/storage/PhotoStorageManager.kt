@@ -45,6 +45,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -65,7 +66,8 @@ data class SourceExifSnapshot(
     val isoSpeed: String? = null,
     val focalLength: String? = null,
     val flash: String? = null,
-    val whiteBalance: String? = null
+    val whiteBalance: String? = null,
+    val artist: String? = null
 )
 
 data class PhotoEditHistoryEntry(
@@ -109,7 +111,8 @@ data class EditablePhotoContext(
     val sourceExif: SourceExifSnapshot,
     val cameraMake: String?,
     val cameraModel: String?,
-    val weather: WeatherSnapshot? = null
+    val weather: WeatherSnapshot? = null,
+    val cleanBlobId: String? = null
 )
 
 data class EditableVideoContext(
@@ -134,9 +137,10 @@ object PhotoStorageManager {
     const val RELATIVE_PICTURES_PATH = "Pictures/GpsCamByShamail"
     const val RELATIVE_MOVIES_PATH = "Movies/GpsCamByShamail"
     private const val SOURCE_CACHE_DIR = "watermark_sources"
+    private const val SOURCE_BLOBS_SUBDIR = "blobs"
     private const val VIDEO_SOURCE_CACHE_DIR = "watermark_video_sources"
     private const val HISTORY_DIR = "photo_history"
-    private const val MAX_CACHED_SOURCES = 80
+    private const val MAX_CACHED_SOURCES = 500
     private const val MAX_CACHED_VIDEO_SOURCES = 15
     private const val MAX_HISTORY_RECORDS = 200
 
@@ -307,7 +311,8 @@ object PhotoStorageManager {
                 isoSpeed = exif.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY),
                 focalLength = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH),
                 flash = exif.getAttribute(ExifInterface.TAG_FLASH),
-                whiteBalance = exif.getAttribute(ExifInterface.TAG_WHITE_BALANCE)
+                whiteBalance = exif.getAttribute(ExifInterface.TAG_WHITE_BALANCE),
+                artist = exif.getAttribute(ExifInterface.TAG_ARTIST)
             )
         }.getOrElse {
             SourceExifSnapshot(null, null, null)
@@ -327,7 +332,8 @@ object PhotoStorageManager {
         sourceDisplayName: String? = null,
         weatherSnapshot: WeatherSnapshot? = null,
         forceOpaqueBackground: Boolean = false,
-        persistCleanSource: Boolean = true
+        persistCleanSource: Boolean = true,
+        existingCleanBlobId: String? = null
     ): Uri? {
         val displayedMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             config.resolveTimestampMillis(gps, captureDeviceMillis)
@@ -443,16 +449,18 @@ object PhotoStorageManager {
         )
 
         if (savedUri != null) {
+            val actualFileName = queryMediaStoreDisplayName(context, savedUri)?.takeIf { it.isNotBlank() } ?: fileName
             if (persistCleanSource) {
                 persistCleanSourceBackup(
                     context = context,
-                    displayName = fileName,
+                    displayName = actualFileName,
                     cleanSourceBitmap = sourceBitmap,
                     config = config,
                     gps = gps,
                     displayMillis = displayedMillis,
                     originalCaptureMillis = effectiveOriginalMillis,
-                    weather = resolvedWeather
+                    weather = resolvedWeather,
+                    existingCleanBlobId = existingCleanBlobId
                 )
             }
 
@@ -489,7 +497,7 @@ object PhotoStorageManager {
             ).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { null }
 
             val record = PhotoMetadataRecord(
-                fileName = fileName,
+                fileName = actualFileName,
                 sourcePhotoName = existingSourceRecord?.sourcePhotoName ?: sourceDisplayName,
                 originalCaptureMillis = existingSourceRecord?.originalCaptureMillis
                     ?: (if (isGalleryImport) originalSourceExif?.dateTimeMillis else captureDeviceMillis),
@@ -528,22 +536,24 @@ object PhotoStorageManager {
     ): EditablePhotoContext? {
         val safeKey = sanitizeCacheKey(displayName)
         val cacheDir = File(context.filesDir, SOURCE_CACHE_DIR)
-        val cleanImgFile = File(cacheDir, "$safeKey.jpg")
         val cleanMetaFile = File(cacheDir, "$safeKey.json")
-        if (!cleanImgFile.exists() || !cleanMetaFile.exists()) return null
+        if (!cleanMetaFile.exists()) return null
+
+        val parsedMeta = runCatching { JSONObject(cleanMetaFile.readText()) }.getOrNull() ?: return null
+        val blobId = parsedMeta.optString("cleanBlobId").ifBlank { null }
+        val blobsDir = File(cacheDir, SOURCE_BLOBS_SUBDIR)
+        val blobFile = blobId?.let { File(blobsDir, "$it.jpg") }?.takeIf { it.exists() }
+        val legacyFile = File(cacheDir, "$safeKey.jpg").takeIf { it.exists() }
+        val cleanImgFile = blobFile ?: legacyFile ?: return null
 
         val cachedBitmap = decodeAndOrientTempCapture(
             tempFile = cleanImgFile,
             isFrontCamera = false,
             preset = preset
         ) ?: return null
-        val parsedMeta = runCatching { JSONObject(cleanMetaFile.readText()) }.getOrNull()
-        if (parsedMeta == null) {
-            if (!cachedBitmap.isRecycled) cachedBitmap.recycle()
-            return null
-        }
 
-        val existingRecord = loadHistoryRecordByName(context, displayName)
+        val resolvedName = parsedMeta.optString("displayName").ifBlank { displayName }
+        val existingRecord = loadHistoryRecordByName(context, resolvedName)
         val gps = jsonToGps(parsedMeta.optJSONObject("gps"))
         val cfg = jsonToConfig(parsedMeta.optJSONObject("config"), fallbackConfig)
         val storedWeather = parsedMeta.optJSONObject("weather")?.let {
@@ -560,12 +570,162 @@ object PhotoStorageManager {
             config = cfg,
             originalDisplayMillis = storedDisplayMillis,
             originalCaptureMillis = storedCaptureMillis,
-            originalSourceName = displayName,
+            originalSourceName = resolvedName,
             hasCleanOriginal = true,
             sourceExif = sourceExif,
             cameraMake = sourceExif.make,
             cameraModel = sourceExif.model,
-            weather = storedWeather
+            weather = storedWeather,
+            cleanBlobId = blobId
+        )
+    }
+
+    fun loadCleanBlobBitmap(
+        context: Context,
+        cleanBlobId: String,
+        preset: ResolutionPreset = ResolutionPreset.MAX
+    ): Bitmap? {
+        if (cleanBlobId.isBlank()) return null
+        val blobFile = File(File(File(context.filesDir, SOURCE_CACHE_DIR), SOURCE_BLOBS_SUBDIR), "$cleanBlobId.jpg")
+        if (!blobFile.exists()) return null
+        return decodeAndOrientTempCapture(
+            tempFile = blobFile,
+            isFrontCamera = false,
+            preset = preset
+        )
+    }
+
+    fun findCleanOriginalBySignature(
+        context: Context,
+        candidateBitmap: Bitmap,
+        sourceExif: SourceExifSnapshot,
+        fallbackConfig: WatermarkConfig,
+        preset: ResolutionPreset = ResolutionPreset.MAX
+    ): EditablePhotoContext? {
+        val candidateSig = computeTopRegionSignature(candidateBitmap) ?: return null
+        val cacheDir = File(context.filesDir, SOURCE_CACHE_DIR)
+        if (!cacheDir.exists()) return null
+        val metaFiles = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return null
+        if (metaFiles.isEmpty()) return null
+
+        val blobsDir = File(cacheDir, SOURCE_BLOBS_SUBDIR)
+        var bestMeta: JSONObject? = null
+        var bestImgFile: File? = null
+        var bestBlobId: String? = null
+        var bestDisplayName = ""
+        var bestScore = Long.MIN_VALUE
+
+        for (metaFile in metaFiles) {
+            val meta = runCatching { JSONObject(metaFile.readText()) }.getOrNull() ?: continue
+            val stem = metaFile.name.removeSuffix(".json")
+            val blobId = meta.optString("cleanBlobId").ifBlank { null }
+            val blobFile = blobId?.let { File(blobsDir, "$it.jpg") }?.takeIf { it.exists() }
+            val legacyFile = File(cacheDir, "$stem.jpg").takeIf { it.exists() }
+            val imgFile = blobFile ?: legacyFile ?: continue
+
+            var storedDHash = meta.optString("topHash", "")
+            var storedBlocks = meta.optString("topBlocks", "")
+            var storedPopCount = meta.optInt("topPopCount", -1)
+            var storedW = meta.optInt("srcWidth", 0)
+            var storedH = meta.optInt("srcHeight", 0)
+
+            if (storedDHash.length != 32 || storedBlocks.length != 32 || storedW <= 0 || storedH <= 0) {
+                val quickBmp = decodeThumbnailForSignature(imgFile) ?: continue
+                val computed = computeTopRegionSignature(quickBmp)
+                val qw = quickBmp.width
+                val qh = quickBmp.height
+                if (!quickBmp.isRecycled) quickBmp.recycle()
+                if (computed == null) continue
+                storedDHash = computed.dHashHex
+                storedBlocks = computed.blocksHex
+                storedPopCount = computed.dHashPopCount
+                storedW = qw
+                storedH = qh
+                runCatching {
+                    meta.put("topHash", storedDHash)
+                    meta.put("topBlocks", storedBlocks)
+                    meta.put("topPopCount", storedPopCount)
+                    meta.put("srcWidth", storedW)
+                    meta.put("srcHeight", storedH)
+                    metaFile.writeText(meta.toString())
+                }
+            }
+
+            val storedAspect = storedW.toFloat() / storedH.coerceAtLeast(1).toFloat()
+            if (abs(candidateSig.aspectRatio - storedAspect) > 0.03f) continue
+
+            val blockDiff = averageHexBlockDiff(candidateSig.blocksHex, storedBlocks)
+            val hamming = hexHammingDistance(candidateSig.dHashHex, storedDHash)
+            val isTextured = candidateSig.dHashPopCount >= 12 && storedPopCount >= 12
+            val isVisualMatch = if (isTextured) {
+                hamming <= 12 && blockDiff <= 15f
+            } else {
+                blockDiff <= 7f && hamming <= 16
+            }
+            if (!isVisualMatch) continue
+
+            var score = (200L - hamming * 8L - (blockDiff * 4f).toLong())
+            val metaDispMillis = meta.optLong("displayMillis", 0L)
+            if (sourceExif.dateTimeMillis != null && metaDispMillis > 0L) {
+                if (abs(metaDispMillis - sourceExif.dateTimeMillis) <= 2_000L) {
+                    score += 10_000L
+                }
+            }
+            val metaGpsObj = meta.optJSONObject("gps")
+            if (sourceExif.latitude != null && sourceExif.longitude != null &&
+                metaGpsObj != null && metaGpsObj.optBoolean("hasFix", false)
+            ) {
+                val mLat = metaGpsObj.optDouble("latitude", 0.0)
+                val mLon = metaGpsObj.optDouble("longitude", 0.0)
+                if (abs(mLat - sourceExif.latitude) < 0.001 && abs(mLon - sourceExif.longitude) < 0.001) {
+                    score += 5_000L
+                }
+            }
+            score += (metaFile.lastModified() / 1_000_000_000L)
+
+            if (score > bestScore) {
+                bestScore = score
+                bestMeta = meta
+                bestImgFile = imgFile
+                bestBlobId = blobId
+                bestDisplayName = meta.optString("displayName").ifBlank { stem }
+            }
+        }
+
+        val chosenMeta = bestMeta ?: return null
+        val chosenFile = bestImgFile ?: return null
+        val cleanBitmap = decodeAndOrientTempCapture(
+            tempFile = chosenFile,
+            isFrontCamera = false,
+            preset = preset
+        ) ?: return null
+
+        val existingRecord = if (bestDisplayName.isNotBlank()) {
+            loadHistoryRecordByName(context, bestDisplayName)
+        } else null
+        val gps = jsonToGps(chosenMeta.optJSONObject("gps"))
+        val cfg = jsonToConfig(chosenMeta.optJSONObject("config"), fallbackConfig)
+        val storedWeather = chosenMeta.optJSONObject("weather")?.let {
+            OpenMeteoWeatherProvider.jsonToWeather(it)
+        }
+        val storedDisplayMillis = chosenMeta.optLong("displayMillis", System.currentTimeMillis())
+        val storedCaptureMillis = chosenMeta.optLong(
+            "originalCaptureMillis",
+            existingRecord?.originalCaptureMillis ?: sourceExif.dateTimeMillis ?: storedDisplayMillis
+        )
+        return EditablePhotoContext(
+            sourceBitmap = cleanBitmap,
+            gps = gps,
+            config = cfg,
+            originalDisplayMillis = storedDisplayMillis,
+            originalCaptureMillis = storedCaptureMillis,
+            originalSourceName = bestDisplayName,
+            hasCleanOriginal = true,
+            sourceExif = sourceExif,
+            cameraMake = sourceExif.make,
+            cameraModel = sourceExif.model,
+            weather = storedWeather,
+            cleanBlobId = bestBlobId
         )
     }
 
@@ -593,6 +753,21 @@ object PhotoStorageManager {
         } else {
             decodeGalleryUriBitmap(context, photoUri, ResolutionPreset.MAX)
         } ?: return null
+
+        findCleanOriginalBySignature(
+            context = context,
+            candidateBitmap = decoded,
+            sourceExif = sourceExif,
+            fallbackConfig = fallbackConfig,
+            preset = ResolutionPreset.MAX
+        )?.let { matchedClean ->
+            if (matchedClean.sourceBitmap != decoded && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+            return matchedClean.copy(
+                originalSourceName = if (existingRecord != null) displayName else matchedClean.originalSourceName
+            )
+        }
 
         val lat = sourceExif.latitude
         val lon = sourceExif.longitude
@@ -761,17 +936,21 @@ object PhotoStorageManager {
             isGalleryImport = false
         )
 
+        var resolvedOutputName = fileName
         if (savedUri != null) {
+            val actualFileName = queryMediaStoreDisplayName(context, savedUri)?.takeIf { it.isNotBlank() } ?: fileName
+            resolvedOutputName = actualFileName
             if (editable.hasCleanOriginal) {
                 persistCleanSourceBackup(
                     context = context,
-                    displayName = fileName,
+                    displayName = actualFileName,
                     cleanSourceBitmap = editable.sourceBitmap,
                     config = updatedConfig,
                     gps = editedGps,
                     displayMillis = normalizedEditedMillis,
                     originalCaptureMillis = editable.originalCaptureMillis,
-                    weather = resolvedWeather
+                    weather = resolvedWeather,
+                    existingCleanBlobId = editable.cleanBlobId
                 )
             }
 
@@ -816,7 +995,7 @@ object PhotoStorageManager {
             ).filter { it.isNotBlank() }.distinct().joinToString(" ").ifBlank { null }
 
             val record = PhotoMetadataRecord(
-                fileName = fileName,
+                fileName = actualFileName,
                 sourcePhotoName = prevRecord?.sourcePhotoName ?: editable.originalSourceName,
                 originalCaptureMillis = prevRecord?.originalCaptureMillis ?: editable.originalCaptureMillis,
                 originalLatitude = prevRecord?.originalLatitude
@@ -847,7 +1026,7 @@ object PhotoStorageManager {
             watermarked.recycle()
         }
 
-        return savedUri?.let { Pair(it, fileName) }
+        return savedUri?.let { Pair(it, resolvedOutputName) }
     }
 
     fun loadPhotoMetadataRecord(
@@ -1681,6 +1860,138 @@ object PhotoStorageManager {
         }.getOrNull()
     }
 
+    private data class TopRegionSignature(
+        val dHashHex: String,
+        val blocksHex: String,
+        val aspectRatio: Float,
+        val dHashPopCount: Int
+    )
+
+    private fun queryMediaStoreDisplayName(context: Context, uri: Uri): String? {
+        return runCatching {
+            if (uri.authority != MediaStore.AUTHORITY) return@runCatching uri.lastPathSegment
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getString(0) else null
+            }
+        }.getOrNull()
+    }
+
+    private fun decodeThumbnailForSignature(imgFile: File): Bitmap? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(imgFile.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            val longEdge = max(bounds.outWidth, bounds.outHeight)
+            while (longEdge / sample > 256) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(imgFile.absolutePath, opts)
+        }.getOrNull()
+    }
+
+    private fun computeTopRegionSignature(bitmap: Bitmap): TopRegionSignature? {
+        if (bitmap.isRecycled || bitmap.width < 32 || bitmap.height < 32) return null
+        val w = bitmap.width
+        val regionH = (bitmap.height * 0.35f).toInt().coerceIn(16, bitmap.height)
+        val gridW = 17
+        val gridH = 8
+        val lumas = FloatArray(gridW * gridH)
+        for (gy in 0 until gridH) {
+            val py = (((gy + 0.5f) / gridH.toFloat()) * regionH).toInt().coerceIn(0, regionH - 1)
+            for (gx in 0 until gridW) {
+                val px = (((gx + 0.5f) / gridW.toFloat()) * w).toInt().coerceIn(0, w - 1)
+                val c = bitmap.getPixel(px, py)
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                lumas[gy * gridW + gx] = 0.299f * r + 0.587f * g + 0.114f * b
+            }
+        }
+
+        val dHashChars = CharArray(32)
+        var popCount = 0
+        var bitIdx = 0
+        var nibble = 0
+        var hexIdx = 0
+        for (gy in 0 until gridH) {
+            val rowOffset = gy * gridW
+            for (gx in 0 until 16) {
+                val bit = if (lumas[rowOffset + gx] > lumas[rowOffset + gx + 1]) 1 else 0
+                if (bit == 1) popCount++
+                nibble = (nibble shl 1) or bit
+                bitIdx++
+                if (bitIdx % 4 == 0) {
+                    dHashChars[hexIdx++] = Character.forDigit(nibble, 16)
+                    nibble = 0
+                }
+            }
+        }
+
+        val blocksSb = StringBuilder(32)
+        for (by in 0 until 4) {
+            val y0 = (by * regionH) / 4
+            val y1 = (((by + 1) * regionH) / 4).coerceAtLeast(y0 + 1)
+            for (bx in 0 until 4) {
+                val x0 = (bx * w) / 4
+                val x1 = (((bx + 1) * w) / 4).coerceAtLeast(x0 + 1)
+                var sum = 0f
+                var count = 0
+                for (sy in 0 until 3) {
+                    val py = y0 + ((y1 - y0) * (sy + 0.5f) / 3f).toInt().coerceIn(0, regionH - y0 - 1)
+                    for (sx in 0 until 3) {
+                        val px = x0 + ((x1 - x0) * (sx + 0.5f) / 3f).toInt().coerceIn(0, w - x0 - 1)
+                        val c = bitmap.getPixel(px, py)
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        sum += (0.299f * r + 0.587f * g + 0.114f * b)
+                        count++
+                    }
+                }
+                val avg = (sum / count.coerceAtLeast(1)).toInt().coerceIn(0, 255)
+                blocksSb.append(String.format(Locale.US, "%02x", avg))
+            }
+        }
+
+        return TopRegionSignature(
+            dHashHex = String(dHashChars),
+            blocksHex = blocksSb.toString(),
+            aspectRatio = w.toFloat() / bitmap.height.toFloat(),
+            dHashPopCount = popCount
+        )
+    }
+
+    private fun hexHammingDistance(h1: String, h2: String): Int {
+        if (h1.length != 32 || h2.length != 32) return Int.MAX_VALUE
+        var dist = 0
+        for (i in 0 until 32) {
+            val a = h1[i].digitToIntOrNull(16) ?: return Int.MAX_VALUE
+            val b = h2[i].digitToIntOrNull(16) ?: return Int.MAX_VALUE
+            dist += Integer.bitCount(a xor b)
+        }
+        return dist
+    }
+
+    private fun averageHexBlockDiff(b1: String, b2: String): Float {
+        if (b1.length != 32 || b2.length != 32) return Float.MAX_VALUE
+        var total = 0
+        for (i in 0 until 16) {
+            val idx = i * 2
+            val v1 = b1.substring(idx, idx + 2).toIntOrNull(16) ?: return Float.MAX_VALUE
+            val v2 = b2.substring(idx, idx + 2).toIntOrNull(16) ?: return Float.MAX_VALUE
+            total += abs(v1 - v2)
+        }
+        return total / 16f
+    }
+
     private fun persistCleanSourceBackup(
         context: Context,
         displayName: String,
@@ -1689,20 +2000,39 @@ object PhotoStorageManager {
         gps: GpsSnapshot,
         displayMillis: Long,
         originalCaptureMillis: Long,
-        weather: WeatherSnapshot? = null
+        weather: WeatherSnapshot? = null,
+        existingCleanBlobId: String? = null
     ) {
         runCatching {
             if (cleanSourceBitmap.isRecycled) return@runCatching
             val dir = File(context.filesDir, SOURCE_CACHE_DIR)
             if (!dir.exists()) dir.mkdirs()
+            val blobsDir = File(dir, SOURCE_BLOBS_SUBDIR)
+            if (!blobsDir.exists()) blobsDir.mkdirs()
 
+            val resolvedBlobId = existingCleanBlobId
+                ?.takeIf { it.isNotBlank() && File(blobsDir, "$it.jpg").exists() }
+                ?: run {
+                    val newId = "blob_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
+                    val blobFile = File(blobsDir, "$newId.jpg")
+                    FileOutputStream(blobFile).use { out ->
+                        cleanSourceBitmap.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                    }
+                    newId
+                }
+
+            val topSig = computeTopRegionSignature(cleanSourceBitmap)
             val safeKey = sanitizeCacheKey(displayName)
-            val imgFile = File(dir, "$safeKey.jpg")
-            FileOutputStream(imgFile).use { out ->
-                cleanSourceBitmap.compress(Bitmap.CompressFormat.JPEG, 100, out)
-            }
-
             val metaJson = JSONObject().apply {
+                put("displayName", displayName)
+                put("cleanBlobId", resolvedBlobId)
+                put("srcWidth", cleanSourceBitmap.width)
+                put("srcHeight", cleanSourceBitmap.height)
+                if (topSig != null) {
+                    put("topHash", topSig.dHashHex)
+                    put("topBlocks", topSig.blocksHex)
+                    put("topPopCount", topSig.dHashPopCount)
+                }
                 put("displayMillis", displayMillis)
                 put("originalCaptureMillis", originalCaptureMillis)
                 put("gps", gpsToJson(gps))
@@ -1713,14 +2043,28 @@ object PhotoStorageManager {
             }
             File(dir, "$safeKey.json").writeText(metaJson.toString())
 
-            val metaFiles = dir.listFiles { f -> f.name.endsWith(".json") }
+            val metaFiles = dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
                 ?.sortedByDescending { it.lastModified() }
                 ?: emptyList()
             if (metaFiles.size > MAX_CACHED_SOURCES) {
+                val kept = metaFiles.take(MAX_CACHED_SOURCES)
+                val referencedBlobs = HashSet<String>(kept.size)
+                kept.forEach { keptMeta ->
+                    runCatching {
+                        val bId = JSONObject(keptMeta.readText()).optString("cleanBlobId")
+                        if (bId.isNotBlank()) referencedBlobs.add(bId)
+                    }
+                }
                 metaFiles.drop(MAX_CACHED_SOURCES).forEach { oldMeta ->
                     val stem = oldMeta.name.removeSuffix(".json")
                     oldMeta.delete()
                     File(dir, "$stem.jpg").delete()
+                }
+                blobsDir.listFiles { f -> f.isFile && f.name.endsWith(".jpg") }?.forEach { blob ->
+                    val id = blob.name.removeSuffix(".jpg")
+                    if (!referencedBlobs.contains(id)) {
+                        blob.delete()
+                    }
                 }
             }
         }
