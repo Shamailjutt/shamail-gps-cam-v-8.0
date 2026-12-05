@@ -11,6 +11,9 @@ import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import com.shamail.gpscam.data.AltitudeUnit
 import com.shamail.gpscam.data.AppPreferences
 import com.shamail.gpscam.data.AuthManager
@@ -91,6 +94,13 @@ class SettingsActivity : AppCompatActivity() {
 
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        val baseTop = binding.root.paddingTop
+        val baseBottom = binding.root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.updatePadding(top = baseTop + bars.top, bottom = baseBottom + bars.bottom)
+            insets
+        }
 
         prefs = AppPreferences(this)
         config = prefs.loadConfig()

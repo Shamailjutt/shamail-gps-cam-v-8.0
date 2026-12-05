@@ -91,6 +91,17 @@ class LocationHelper(
         }
     }
 
+    fun isLocationServicesEnabled(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { locationManager.isLocationEnabled }.getOrDefault(false)
+        } else {
+            runCatching {
+                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }.getOrDefault(false)
+        }
+    }
+
     fun stopUpdates() {
         if (!isTracking) return
         isTracking = false

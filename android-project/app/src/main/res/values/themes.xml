@@ -1,17 +1,74 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.GpsCamByShamail" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/gold_primary</item>
-        <item name="colorOnPrimary">@color/gold_on_primary</item>
-        <item name="colorSecondary">@color/gold_bright</item>
-        <item name="colorOnSecondary">@color/gold_on_primary</item>
-        <item name="colorTertiary">@color/orange_accent</item>
+        <item name="colorPrimary">@color/ice_blue_primary</item>
+        <item name="colorOnPrimary">@color/ice_blue_on_primary</item>
+        <item name="colorPrimaryContainer">@color/navy_elevated</item>
+        <item name="colorOnPrimaryContainer">@color/ice_blue_bright</item>
+        <item name="colorSecondary">@color/ice_blue_primary</item>
+        <item name="colorOnSecondary">@color/ice_blue_on_primary</item>
+        <item name="colorSecondaryContainer">@color/navy_elevated</item>
+        <item name="colorOnSecondaryContainer">@color/text_primary</item>
+        <item name="colorTertiary">@color/ice_blue_bright</item>
+        <item name="colorOnTertiary">@color/ice_blue_on_primary</item>
         <item name="android:windowBackground">@color/navy_bg</item>
         <item name="android:statusBarColor">@color/navy_deep</item>
         <item name="android:navigationBarColor">@color/navy_deep</item>
         <item name="colorSurface">@color/navy_surface</item>
-        <item name="colorSurfaceVariant">@color/navy_card</item>
+        <item name="colorSurfaceVariant">@color/navy_elevated</item>
+        <item name="colorSurfaceContainer">@color/navy_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/navy_elevated</item>
         <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
         <item name="colorOutline">@color/navy_border</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.GpsCam.AlertDialog</item>
+        <item name="materialCalendarTheme">@style/ThemeOverlay.GpsCam.DatePicker</item>
+        <item name="materialTimePickerTheme">@style/ThemeOverlay.GpsCam.TimePicker</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.GpsCam.BottomSheet</item>
+    </style>
+
+    <style name="ThemeOverlay.GpsCam.AlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="colorSurface">@color/navy_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/navy_surface</item>
+        <item name="colorPrimary">@color/ice_blue_primary</item>
+        <item name="colorOnPrimary">@color/ice_blue_on_primary</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorOutline">@color/navy_border</item>
+    </style>
+
+    <style name="ThemeOverlay.GpsCam.DatePicker" parent="ThemeOverlay.Material3.MaterialCalendar">
+        <item name="colorSurface">@color/navy_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/navy_surface</item>
+        <item name="colorPrimary">@color/ice_blue_primary</item>
+        <item name="colorOnPrimary">@color/ice_blue_on_primary</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+    </style>
+
+    <style name="ThemeOverlay.GpsCam.TimePicker" parent="ThemeOverlay.Material3.MaterialTimePicker">
+        <item name="colorSurface">@color/navy_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/navy_surface</item>
+        <item name="colorSurfaceVariant">@color/navy_elevated</item>
+        <item name="colorPrimary">@color/ice_blue_primary</item>
+        <item name="colorOnPrimary">@color/ice_blue_on_primary</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+    </style>
+
+    <style name="ThemeOverlay.GpsCam.BottomSheet" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="colorSurface">@color/navy_surface</item>
+        <item name="colorSurfaceContainerLow">@color/navy_surface</item>
+        <item name="colorPrimary">@color/ice_blue_primary</item>
+        <item name="colorOnPrimary">@color/ice_blue_on_primary</item>
+        <item name="colorOnSurface">@color/text_primary</item>
+    </style>
+
+    <style name="Theme.GpsCamByShamail.Splash" parent="Theme.GpsCamByShamail">
+        <item name="android:windowBackground">@color/navy_deep</item>
+        <item name="android:statusBarColor">@color/navy_deep</item>
+        <item name="android:navigationBarColor">@color/navy_deep</item>
     </style>
 </resources>

@@ -22,7 +22,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Back"
             android:src="@drawable/ic_arrow_back"
-            app:tint="@color/gold_bright" />
+            app:tint="@color/ice_blue_primary" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -44,10 +44,15 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Pictures/GpsCamByShamail"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_bright"
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/navy_border" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -69,6 +74,14 @@
             android:orientation="vertical"
             android:padding="32dp"
             android:visibility="gone">
+
+            <ImageView
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginBottom="12dp"
+                android:contentDescription="Empty gallery"
+                android:src="@drawable/ic_photo_library"
+                app:tint="@color/ice_blue_primary" />
 
             <TextView
                 android:layout_width="wrap_content"

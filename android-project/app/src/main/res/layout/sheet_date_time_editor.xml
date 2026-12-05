@@ -22,7 +22,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="Date &amp; Time Editor"
-            android:textColor="@color/gold_bright"
+            android:textColor="@color/ice_blue_bright"
             android:textSize="18sp"
             android:textStyle="bold" />
 
@@ -31,7 +31,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:text="Select automatic device clock, GPS satellite capture time, or a custom date and time."
-            android:textColor="@color/text_muted"
+            android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
         <!-- Timestamp Source Mode -->
@@ -64,7 +64,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Custom Selected Date &amp; Time"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_bright"
                 android:textSize="13sp" />
         </RadioGroup>
 
@@ -92,13 +92,13 @@
                 android:layout_height="46dp"
                 android:layout_marginTop="8dp"
                 android:text="Select Calendar Date → Clock Time → Confirm"
-                android:textColor="@color/gold_on_primary"
+                android:textColor="@color/ice_blue_on_primary"
                 android:textSize="12sp"
                 android:textStyle="bold"
-                app:backgroundTint="@color/gold_primary"
+                app:backgroundTint="@color/ice_blue_primary"
                 app:cornerRadius="10dp"
                 app:icon="@drawable/ic_schedule"
-                app:iconTint="@color/gold_on_primary" />
+                app:iconTint="@color/ice_blue_on_primary" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -114,10 +114,10 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:text="Calendar Flow"
-                    android:textColor="@color/gold_bright"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="12sp"
                     app:cornerRadius="10dp"
-                    app:strokeColor="@color/gold_primary" />
+                    app:strokeColor="@color/ice_blue_primary" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnPickTime"
@@ -127,10 +127,10 @@
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
                     android:text="Clock Only"
-                    android:textColor="@color/gold_bright"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="12sp"
                     app:cornerRadius="10dp"
-                    app:strokeColor="@color/gold_primary" />
+                    app:strokeColor="@color/ice_blue_primary" />
             </LinearLayout>
 
             <TextView
@@ -154,7 +154,7 @@
                     android:layout_height="44dp"
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
-                    android:background="@color/navy_bg"
+                    android:background="@drawable/bg_input_navy"
                     android:hint="YYYY-MM-DD"
                     android:inputType="date"
                     android:paddingHorizontal="10dp"
@@ -168,7 +168,7 @@
                     android:layout_height="44dp"
                     android:layout_marginStart="6dp"
                     android:layout_weight="1"
-                    android:background="@color/navy_bg"
+                    android:background="@drawable/bg_input_navy"
                     android:hint="HH:MM:SS"
                     android:inputType="time"
                     android:paddingHorizontal="10dp"
@@ -186,7 +186,7 @@
                 android:text="Apply Typed Date &amp; Time"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp"
-                app:backgroundTint="@color/navy_surface"
+                app:backgroundTint="@color/navy_elevated"
                 app:cornerRadius="8dp" />
         </LinearLayout>
 
@@ -206,11 +206,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:background="@drawable/bg_card_navy"
+            android:background="@drawable/bg_card_elevated"
             android:gravity="center"
             android:padding="12dp"
             android:text="Preview: --"
-            android:textColor="@color/gold_bright"
+            android:textColor="@color/ice_blue_bright"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -241,10 +241,10 @@
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:text="Apply"
-                android:textColor="@color/gold_on_primary"
+                android:textColor="@color/ice_blue_on_primary"
                 android:textSize="13sp"
                 android:textStyle="bold"
-                app:backgroundTint="@color/gold_primary"
+                app:backgroundTint="@color/ice_blue_primary"
                 app:cornerRadius="12dp" />
         </LinearLayout>
 

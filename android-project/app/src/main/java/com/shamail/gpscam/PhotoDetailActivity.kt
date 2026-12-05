@@ -10,8 +10,10 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.shamail.gpscam.data.AppPreferences
@@ -112,6 +114,13 @@ class PhotoDetailActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityPhotoDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        val baseTop = binding.root.paddingTop
+        val baseBottom = binding.root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.updatePadding(top = baseTop + bars.top, bottom = baseBottom + bars.bottom)
+            insets
+        }
 
         prefs = AppPreferences(this)
 
@@ -149,7 +158,7 @@ class PhotoDetailActivity : AppCompatActivity() {
         binding.btnDeletePhoto.setOnClickListener {
             val mediaLabel = if (isVideo) "Video" else "Photo"
             val folderLabel = if (isVideo) PhotoStorageManager.RELATIVE_MOVIES_PATH else PhotoStorageManager.RELATIVE_PICTURES_PATH
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this)
                 .setTitle("Delete $mediaLabel?")
                 .setMessage("Permanently remove $currentPhotoName from $folderLabel?")
                 .setPositiveButton("Delete") { _, _ ->
@@ -1064,7 +1073,7 @@ class PhotoDetailActivity : AppCompatActivity() {
                     } else {
                         sb.append("Embedded on video watermark")
                     }
-                    AlertDialog.Builder(this@PhotoDetailActivity)
+                    MaterialAlertDialogBuilder(this@PhotoDetailActivity)
                         .setTitle("Video Details")
                         .setMessage(sb.toString().trim())
                         .setPositiveButton("Close", null)
@@ -1151,7 +1160,7 @@ class PhotoDetailActivity : AppCompatActivity() {
                     }
                 }
 
-                AlertDialog.Builder(this@PhotoDetailActivity)
+                MaterialAlertDialogBuilder(this@PhotoDetailActivity)
                     .setTitle("Photo Info & Edit History")
                     .setMessage(sb.toString().trim())
                     .setPositiveButton("Close", null)

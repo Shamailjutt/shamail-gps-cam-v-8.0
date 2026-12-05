@@ -31,7 +31,7 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom|end"
                 android:layout_margin="6dp"
-                android:background="#CC07080B"
+                android:background="#D90B1220"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingHorizontal="6dp"
@@ -44,7 +44,7 @@
                     android:layout_marginEnd="4dp"
                     android:contentDescription="Video"
                     android:src="@drawable/ic_play_circle"
-                    app:tint="@color/gold_bright" />
+                    app:tint="@color/ice_blue_primary" />
 
                 <TextView
                     android:id="@+id/tvVideoDuration"
@@ -79,7 +79,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_bright"
                 android:textSize="10sp"
                 android:visibility="gone" />
         </LinearLayout>

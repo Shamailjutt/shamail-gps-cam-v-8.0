@@ -22,18 +22,26 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="Back"
             android:src="@drawable/ic_arrow_back"
-            app:tint="@color/gold_bright" />
+            app:tint="@color/ice_blue_primary" />
+
+        <ImageView
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginStart="6dp"
+            android:contentDescription="GPS Cam by Shamail Logo"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_gps_cam_toolbar_logo" />
 
         <TextView
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Settings — SHAMAIL PERA"
+            android:text="Settings — GPS Cam by Shamail"
             android:textColor="@color/text_primary"
-            android:textSize="16sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
@@ -43,11 +51,16 @@
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="Save"
-            android:textColor="@color/gold_on_primary"
+            android:textColor="@color/ice_blue_on_primary"
             android:textStyle="bold"
-            app:backgroundTint="@color/gold_primary"
+            app:backgroundTint="@color/ice_blue_primary"
             app:cornerRadius="10dp" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/navy_border" />
 
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
@@ -65,7 +78,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="Live Watermark Preview"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_bright"
                 android:textSize="13sp"
                 android:textStyle="bold" />
 
@@ -82,7 +95,7 @@
                     android:layout_height="wrap_content" />
             </FrameLayout>
 
-            <!-- Category A: Account & Security -->
+            <!-- A. Account & Security -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -95,7 +108,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="A. Account &amp; Security"
-                    android:textColor="@color/gold_bright"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
@@ -132,7 +145,7 @@
                     app:strokeColor="@color/status_red" />
             </LinearLayout>
 
-            <!-- Category B: Camera Settings -->
+            <!-- B. Camera Settings -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -145,71 +158,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="B. Camera Settings"
-                    android:textColor="@color/gold_bright"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchShowWatermark"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Enable GPS Watermark on Photos"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Capture Resolution"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <Spinner
-                    android:id="@+id/spinnerResolution"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="4dp"
-                    android:background="@color/navy_bg"
-                    android:paddingHorizontal="8dp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Saved JPEG Quality"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <TextView
-                        android:id="@+id/tvQualityVal"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="95% (Original High Quality)"
-                        android:textColor="@color/gold_bright"
-                        android:textSize="12sp" />
-                </LinearLayout>
-
-                <com.google.android.material.slider.Slider
-                    android:id="@+id/sliderQuality"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:stepSize="5"
-                    android:value="95"
-                    android:valueFrom="70"
-                    android:valueTo="100" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="10dp"
                     android:text="Default Flash Preference"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -251,7 +207,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="6dp"
                     android:text="Default Camera Lens"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
@@ -280,9 +236,18 @@
                         android:textColor="@color/text_primary"
                         android:textSize="12sp" />
                 </RadioGroup>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchPostCaptureReview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Open Edit Date, Time &amp; GPS After Auto-Saving Photo"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
             </LinearLayout>
 
-            <!-- Category C: GPS & Location -->
+            <!-- C. GPS & Location Settings -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -294,8 +259,8 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="C. GPS &amp; Location"
-                    android:textColor="@color/gold_bright"
+                    android:text="C. GPS &amp; Location Settings"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
@@ -382,7 +347,7 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
-            <!-- Category D: Date & Time -->
+            <!-- D. Watermark Settings (Includes GPS Cam Premium Customization) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -394,76 +359,19 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="D. Date &amp; Time"
-                    android:textColor="@color/gold_bright"
+                    android:text="D. Watermark Settings"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
-                <TextView
-                    android:id="@+id/tvCurrentTimestampStatus"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Source: Automatic Device Clock"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnOpenDateTimeEditor"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="10dp"
-                    android:text="Open Date &amp; Time Editor (Calendar → Clock)"
-                    android:textColor="@color/gold_on_primary"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/gold_primary"
-                    app:cornerRadius="10dp"
-                    app:icon="@drawable/ic_schedule"
-                    app:iconTint="@color/gold_on_primary" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:text="Date Format Pattern"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <Spinner
-                    android:id="@+id/spinnerDateFormat"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="4dp"
-                    android:background="@color/navy_bg"
-                    android:paddingHorizontal="8dp" />
-
                 <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchSettings24Hour"
+                    android:id="@+id/switchShowWatermark"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="24-Hour Clock Mode (Off = 12-Hour AM/PM Default)"
+                    android:text="Enable GPS Watermark on Photos &amp; Videos"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp" />
-            </LinearLayout>
-
-            <!-- Category E: Watermark Customization -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:background="@drawable/bg_card_navy"
-                android:orientation="vertical"
-                android:padding="14dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="E. Watermark Customization"
-                    android:textColor="@color/gold_bright"
-                    android:textSize="14sp"
-                    android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="match_parent"
@@ -478,7 +386,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
                     android:layout_marginTop="6dp"
-                    android:background="@color/navy_bg"
+                    android:background="@drawable/bg_input_navy"
                     android:hint="SHAMAIL PERA"
                     android:inputType="textCapCharacters"
                     android:paddingHorizontal="12dp"
@@ -497,7 +405,7 @@
                         android:id="@+id/ivLogoPreview"
                         android:layout_width="52dp"
                         android:layout_height="52dp"
-                        android:background="@color/navy_bg"
+                        android:background="@drawable/bg_input_navy"
                         android:contentDescription="Organization Logo"
                         android:padding="4dp"
                         android:scaleType="centerCrop" />
@@ -510,10 +418,10 @@
                         android:layout_marginStart="10dp"
                         android:layout_weight="1"
                         android:text="Upload Logo"
-                        android:textColor="@color/gold_bright"
+                        android:textColor="@color/ice_blue_bright"
                         android:textSize="12sp"
                         app:cornerRadius="10dp"
-                        app:strokeColor="@color/gold_primary" />
+                        app:strokeColor="@color/ice_blue_primary" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnResetLogo"
@@ -524,7 +432,7 @@
                         android:text="Default"
                         android:textColor="@color/text_primary"
                         android:textSize="12sp"
-                        app:backgroundTint="@color/navy_surface"
+                        app:backgroundTint="@color/navy_elevated"
                         app:cornerRadius="10dp" />
                 </LinearLayout>
 
@@ -605,7 +513,7 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:text="Gold Tint"
-                        android:textColor="@color/gold_bright"
+                        android:textColor="@color/text_primary"
                         android:textSize="12sp" />
                 </RadioGroup>
 
@@ -712,7 +620,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="78%"
-                        android:textColor="@color/gold_bright"
+                        android:textColor="@color/ice_blue_bright"
                         android:textSize="12sp" />
                 </LinearLayout>
 
@@ -743,7 +651,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="100%"
-                        android:textColor="@color/gold_bright"
+                        android:textColor="@color/ice_blue_bright"
                         android:textSize="12sp" />
                 </LinearLayout>
 
@@ -779,9 +687,214 @@
                     android:text="Show Organization Logo Emblem"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp" />
+
+                <!-- GPS Cam Premium Subsection -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_card_elevated"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="GPS Cam Premium — Template Options"
+                        android:textColor="@color/ice_blue_bright"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Customize bottom note, environmental weather badges, and measurement units for GPS Cam Premium."
+                        android:textColor="@color/text_muted"
+                        android:textSize="11sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="1. Bottom Message Capsule"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchPremiumBottomMsgEnabled"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:checked="true"
+                        android:text="Show Bottom Message Pill"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <EditText
+                        android:id="@+id/etPremiumBottomMsg"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_input_navy"
+                        android:hint="Note : Captured by GPS Cam by Shamail"
+                        android:inputType="textCapSentences|textMultiLine"
+                        android:maxLength="140"
+                        android:maxLines="2"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="10dp"
+                        android:textColor="@color/text_primary"
+                        android:textColorHint="@color/text_muted"
+                        android:textSize="13sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnSavePremiumBottomMsg"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:text="Save Message"
+                            android:textColor="@color/ice_blue_on_primary"
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/ice_blue_primary"
+                            app:cornerRadius="10dp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnResetPremiumBottomMsg"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="40dp"
+                            android:text="Reset Default"
+                            android:textColor="@color/ice_blue_bright"
+                            android:textSize="12sp"
+                            app:cornerRadius="10dp"
+                            app:strokeColor="@color/ice_blue_primary" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:text="2. Information Display &amp; Units"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchPremiumShowWeather"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:checked="true"
+                        android:text="Show Weather (Temp &amp; Condition)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchPremiumShowHumidity"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="Show Humidity (%)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchPremiumShowWindSpeed"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="Show Wind Speed (km/h)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/switchPremiumShowAltitude"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="Show Altitude (m / ft)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="Temperature Unit"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <RadioGroup
+                        android:id="@+id/rgPremiumTempUnit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/rbTempCelsius"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Celsius (°C)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rbTempFahrenheit"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Fahrenheit (°F)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+                    </RadioGroup>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="Altitude Unit"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <RadioGroup
+                        android:id="@+id/rgPremiumAltUnit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <RadioButton
+                            android:id="@+id/rbAltMetres"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Metres (m)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+
+                        <RadioButton
+                            android:id="@+id/rbAltFeet"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Feet (ft)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12sp" />
+                    </RadioGroup>
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- Category G: GPS Cam Premium Customization -->
+            <!-- E. Date & Time Settings -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -793,207 +906,65 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="G. GPS Cam Premium — Customization"
-                    android:textColor="@color/gold_bright"
+                    android:text="E. Date &amp; Time Settings"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <TextView
+                    android:id="@+id/tvCurrentTimestampStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="Customize bottom note, environmental weather badges, and measurement units for GPS Cam Premium."
-                    android:textColor="@color/text_muted"
-                    android:textSize="11sp" />
+                    android:layout_marginTop="6dp"
+                    android:text="Source: Automatic Device Clock"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
 
-                <!-- 1. Bottom Message -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnOpenDateTimeEditor"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="10dp"
+                    android:text="Open Date &amp; Time Editor (Calendar → Clock)"
+                    android:textColor="@color/ice_blue_on_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold"
+                    app:backgroundTint="@color/ice_blue_primary"
+                    app:cornerRadius="10dp"
+                    app:icon="@drawable/ic_schedule"
+                    app:iconTint="@color/ice_blue_on_primary" />
+
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="1. Bottom Message Capsule"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchPremiumBottomMsgEnabled"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:checked="true"
-                    android:text="Show Bottom Message Pill"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <EditText
-                    android:id="@+id/etPremiumBottomMsg"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@color/navy_bg"
-                    android:hint="Note : Captured by GPS Cam by Shamail"
-                    android:inputType="textCapSentences|textMultiLine"
-                    android:maxLength="140"
-                    android:maxLines="2"
-                    android:minHeight="44dp"
-                    android:paddingHorizontal="12dp"
-                    android:paddingVertical="10dp"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_muted"
-                    android:textSize="13sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSavePremiumBottomMsg"
-                        android:layout_width="0dp"
-                        android:layout_height="40dp"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:text="Save Message"
-                        android:textColor="@color/gold_on_primary"
-                        android:textSize="12sp"
-                        android:textStyle="bold"
-                        app:backgroundTint="@color/gold_primary"
-                        app:cornerRadius="10dp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnResetPremiumBottomMsg"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
-                        android:text="Reset Default"
-                        android:textColor="@color/gold_bright"
-                        android:textSize="12sp"
-                        app:cornerRadius="10dp"
-                        app:strokeColor="@color/gold_primary" />
-                </LinearLayout>
-
-                <!-- 2. Information Display & Units -->
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="2. Information Display &amp; Units"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchPremiumShowWeather"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:checked="true"
-                    android:text="Show Weather (Temp &amp; Condition)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchPremiumShowHumidity"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Show Humidity (%)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchPremiumShowWindSpeed"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Show Wind Speed (km/h)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchPremiumShowAltitude"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:checked="true"
-                    android:text="Show Altitude (m / ft)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Temperature Unit"
+                    android:text="Date Format Pattern"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
-                <RadioGroup
-                    android:id="@+id/rgPremiumTempUnit"
+                <Spinner
+                    android:id="@+id/spinnerDateFormat"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_input_navy"
+                    android:paddingHorizontal="10dp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSettings24Hour"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <RadioButton
-                        android:id="@+id/rbTempCelsius"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Celsius (°C)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
-
-                    <RadioButton
-                        android:id="@+id/rbTempFahrenheit"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Fahrenheit (°F)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
-                </RadioGroup>
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:text="Altitude Unit"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-
-                <RadioGroup
-                    android:id="@+id/rgPremiumAltUnit"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <RadioButton
-                        android:id="@+id/rbAltMetres"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Metres (m)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
-
-                    <RadioButton
-                        android:id="@+id/rbAltFeet"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Feet (ft)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="12sp" />
-                </RadioGroup>
+                    android:layout_marginTop="8dp"
+                    android:text="24-Hour Clock Mode (Off = 12-Hour AM/PM Default)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
             </LinearLayout>
 
-            <!-- Category F: Gallery & Storage -->
+            <!-- F. Image Quality & Export Settings -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:layout_marginBottom="28dp"
                 android:background="@drawable/bg_card_navy"
                 android:orientation="vertical"
                 android:padding="14dp">
@@ -1001,8 +972,74 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="F. Gallery &amp; Storage"
-                    android:textColor="@color/gold_bright"
+                    android:text="F. Image Quality &amp; Export Settings"
+                    android:textColor="@color/ice_blue_bright"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Export Resolution Preset"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spinnerResolution"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="4dp"
+                    android:background="@drawable/bg_input_navy"
+                    android:paddingHorizontal="10dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Saved JPEG Quality"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/tvQualityVal"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="95% (Original High Quality)"
+                        android:textColor="@color/ice_blue_bright"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/sliderQuality"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:stepSize="5"
+                    android:value="95"
+                    android:valueFrom="70"
+                    android:valueTo="100" />
+            </LinearLayout>
+
+            <!-- G. Storage & Gallery Settings -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="@drawable/bg_card_navy"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="G. Storage &amp; Gallery Settings"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="14sp"
                     android:textStyle="bold" />
 
@@ -1010,18 +1047,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Storage Folder: Pictures/GpsCamByShamail (Original gallery photos are never overwritten)"
+                    android:text="Media Folders: Pictures/GpsCamByShamail &amp; Movies/GpsCamByShamail (Clean original images are preserved separately for lossless watermark regeneration)"
                     android:textColor="@color/text_muted"
                     android:textSize="11sp" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchPostCaptureReview"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="Open Review &amp; GPS Editor After Capturing Photo"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -1037,10 +1065,10 @@
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
                         android:text="Saved Gallery"
-                        android:textColor="@color/gold_bright"
+                        android:textColor="@color/ice_blue_bright"
                         android:textSize="12sp"
                         app:cornerRadius="10dp"
-                        app:strokeColor="@color/gold_primary" />
+                        app:strokeColor="@color/ice_blue_primary" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnOpenGalleryGpsFromSettings"
@@ -1049,11 +1077,54 @@
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
                         android:text="Gallery GPS Cam"
-                        android:textColor="@color/gold_on_primary"
+                        android:textColor="@color/ice_blue_on_primary"
                         android:textSize="12sp"
                         android:textStyle="bold"
-                        app:backgroundTint="@color/gold_primary"
+                        app:backgroundTint="@color/ice_blue_primary"
                         app:cornerRadius="10dp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- H. About GPS Cam by Shamail -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="28dp"
+                android:background="@drawable/bg_card_navy"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="H. About GPS Cam by Shamail"
+                    android:textColor="@color/ice_blue_bright"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="76dp"
+                        android:layout_height="76dp"
+                        android:layout_marginEnd="14dp"
+                        android:contentDescription="GPS Cam by Shamail Logo"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/gps_cam_brand_logo" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="GPS Cam by Shamail · Version 8.0\nOrganization Branding: SHAMAIL PERA\nCamera Engine: CameraX · EXIF GPS &amp; Timestamp Metadata Preservation\nTemplates: Original GPS Cam, GPS Map Camera, GPS Cam Premium"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 

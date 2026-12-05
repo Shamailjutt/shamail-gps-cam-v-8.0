@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.content.res.ColorStateList
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -41,12 +42,17 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.shamail.gpscam.data.AppPreferences
 import com.shamail.gpscam.data.AuthManager
+import com.shamail.gpscam.data.CoordFormat
 import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.ResolutionPreset
 import com.shamail.gpscam.data.TimestampMode
@@ -58,6 +64,7 @@ import com.shamail.gpscam.databinding.ActivityMainBinding
 import com.shamail.gpscam.location.LocationHelper
 import com.shamail.gpscam.metadata.PhotoMetadataEngine
 import com.shamail.gpscam.storage.PhotoStorageManager
+import com.shamail.gpscam.storage.SavedPhotoResult
 import com.shamail.gpscam.ui.DateTimeEditorSheet
 import com.shamail.gpscam.watermark.WatermarkRenderer
 import com.shamail.gpscam.weather.OpenMeteoWeatherProvider
@@ -93,6 +100,7 @@ class MainActivity : AppCompatActivity() {
     private var isRecordingVideo: Boolean = false
     private var isProcessingVideo: Boolean = false
     private var recordingStartElapsedMs: Long = 0L
+    private var gpsSearchStartedElapsedMs: Long = 0L
     private var recordedVideoGpsTimeline = mutableListOf<VideoGpsKeyframe>()
     private var activeVideoCaptureGpsSeed: GpsSnapshot? = null
 
@@ -179,6 +187,7 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applySystemBarInsets()
 
         prefs = AppPreferences(this)
         val initialCfg = effectiveConfigForRole(prefs.loadConfig())
@@ -209,6 +218,23 @@ class MainActivity : AppCompatActivity() {
         checkAndRequestRuntimePermissions()
     }
 
+    private fun applySystemBarInsets() {
+        val baseTopBarPadTop = binding.topControlBar.paddingTop
+        val baseBottomBarPadBottom = binding.bottomControlBar.paddingBottom
+        val basePermPadTop = binding.permissionOverlay.paddingTop
+        val basePermPadBottom = binding.permissionOverlay.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            binding.topControlBar.updatePadding(top = baseTopBarPadTop + bars.top)
+            binding.bottomControlBar.updatePadding(bottom = baseBottomBarPadBottom + bars.bottom)
+            binding.permissionOverlay.updatePadding(
+                top = basePermPadTop + bars.top,
+                bottom = basePermPadBottom + bars.bottom
+            )
+            insets
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (!AuthManager.hasActiveSession(this)) {
@@ -223,10 +249,14 @@ class MainActivity : AppCompatActivity() {
             startCamera()
         }
         if (hasLocationPermission() && watermarkConfig.autoLocationEnabled) {
+            if (!gpsSnapshot.hasFix) {
+                gpsSearchStartedElapsedMs = SystemClock.elapsedRealtime()
+            }
             locationHelper.startUpdates()
         } else {
             locationHelper.stopUpdates()
         }
+        refreshWatermarkAndHeader()
         refreshGalleryBadge()
     }
 
@@ -407,9 +437,6 @@ class MainActivity : AppCompatActivity() {
     private fun reloadSettingsAndAssets() {
         watermarkConfig = effectiveConfigForRole(prefs.loadConfig())
         cachedLogoBitmap = WatermarkRenderer.loadLogoBitmap(this, watermarkConfig)
-        if (cachedLogoBitmap != null) {
-            binding.ivHeaderLogo.setImageBitmap(cachedLogoBitmap)
-        }
         applyRoleRestrictions()
         updateTimestampButtonBadge()
         maybeFetchPremiumWeatherAsync(gpsSnapshot)
@@ -438,6 +465,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshWatermarkAndHeader() {
+        val nowMillis = System.currentTimeMillis()
         val activeWeather = if (watermarkConfig.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
             latestWeatherSnapshot
         } else {
@@ -447,19 +475,104 @@ class MainActivity : AppCompatActivity() {
             newConfig = watermarkConfig,
             newGps = gpsSnapshot,
             newLogo = cachedLogoBitmap,
-            currentMillis = System.currentTimeMillis(),
+            currentMillis = nowMillis,
             newWeather = activeWeather
         )
 
-        binding.tvGpsStatus.text = when {
-            !watermarkConfig.autoLocationEnabled -> "Auto GPS Paused · Custom Location Ready"
-            !hasLocationPermission() -> "Location permission off · Offline camera ready"
+        val hasPerm = hasLocationPermission()
+        val servicesOn = locationHelper.isLocationServicesEnabled()
+        val autoEnabled = watermarkConfig.autoLocationEnabled
+        val elapsedSinceSearch = if (gpsSearchStartedElapsedMs > 0L) {
+            (SystemClock.elapsedRealtime() - gpsSearchStartedElapsedMs).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+
+        val statusLabel: String
+        val statusDotColorRes: Int
+        val headerSubtext: String
+        val coordsText: String
+        val addressText: String
+
+        when {
+            !hasPerm -> {
+                statusLabel = "Location permission denied"
+                statusDotColorRes = R.color.status_red
+                headerSubtext = "Location permission denied · Camera ready"
+                coordsText = "Coordinates unavailable (permission needed)"
+                addressText = "Grant location access to record coordinates"
+            }
+            !servicesOn -> {
+                statusLabel = "Location services disabled"
+                statusDotColorRes = R.color.status_red
+                headerSubtext = "Location services disabled · Enable GPS"
+                coordsText = "Coordinates unavailable (device GPS is off)"
+                addressText = "Turn on device Location Services to acquire fix"
+            }
+            !autoEnabled -> {
+                statusLabel = "Location unavailable"
+                statusDotColorRes = R.color.status_amber
+                headerSubtext = "Auto GPS paused · Custom location active"
+                coordsText = if (gpsSnapshot.hasFix) formatCoordsForHud(gpsSnapshot) else "Live GPS paused in Settings"
+                addressText = if (gpsSnapshot.hasFix) {
+                    gpsSnapshot.buildFullAddressLine().ifBlank { gpsSnapshot.buildLocationHeadline() }
+                } else {
+                    "Enable Auto GPS in Settings for live tracking"
+                }
+            }
             gpsSnapshot.hasFix -> {
                 val acc = String.format(Locale.US, "±%.1f m", gpsSnapshot.accuracyMeters)
-                val modeTag = if (gpsSnapshot.isOfflineAddress) "Offline GPS" else "GPS Locked"
-                "$modeTag ($acc) · ${gpsSnapshot.buildLocationHeadline()}"
+                statusLabel = "GPS fixed ($acc)"
+                statusDotColorRes = R.color.status_green
+                val modeTag = if (gpsSnapshot.isOfflineAddress) "GPS fixed ($acc · Offline)" else "GPS fixed ($acc)"
+                headerSubtext = "$modeTag · ${gpsSnapshot.buildLocationHeadline()}"
+                coordsText = formatCoordsForHud(gpsSnapshot)
+                addressText = gpsSnapshot.buildFullAddressLine().ifBlank {
+                    gpsSnapshot.buildLocationHeadline().ifBlank { "Address resolving..." }
+                }
             }
-            else -> "Searching GPS satellites... (Camera ready)"
+            elapsedSinceSearch < 12_000L -> {
+                statusLabel = "Searching GPS satellites"
+                statusDotColorRes = R.color.ice_blue_primary
+                headerSubtext = "Searching GPS satellites..."
+                coordsText = "Acquiring satellite coordinates..."
+                addressText = "Hold steady outdoors for fastest GPS lock"
+            }
+            elapsedSinceSearch < 45_000L -> {
+                statusLabel = "Waiting for GPS fix"
+                statusDotColorRes = R.color.status_amber
+                headerSubtext = "Waiting for GPS fix..."
+                coordsText = "Waiting for valid latitude & longitude"
+                addressText = "Address will resolve once GPS fix is locked"
+            }
+            else -> {
+                statusLabel = "Location unavailable"
+                statusDotColorRes = R.color.status_red
+                headerSubtext = "Location unavailable · Camera ready"
+                coordsText = "No GPS fix available at this location"
+                addressText = "Check sky view or set location after capture"
+            }
+        }
+
+        binding.tvGpsStatus.text = headerSubtext
+        binding.tvGpsStateHeadline.text = statusLabel
+        binding.tvGpsStateHeadline.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (gpsSnapshot.hasFix) R.color.status_green else R.color.text_primary
+            )
+        )
+        binding.viewGpsStatusDot.backgroundTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(this, statusDotColorRes))
+        binding.tvGpsCoordsLine.text = coordsText
+        binding.tvGpsAddressLine.text = addressText
+        binding.tvGpsDateTimeLine.text = watermarkConfig.formatTimestamp(gpsSnapshot, nowMillis)
+    }
+
+    private fun formatCoordsForHud(gps: GpsSnapshot): String {
+        return when (watermarkConfig.coordFormat) {
+            CoordFormat.DMS -> "${PhotoMetadataEngine.toDms(gps.latitude, true)}  ${PhotoMetadataEngine.toDms(gps.longitude, false)}"
+            CoordFormat.DECIMAL -> String.format(Locale.US, "%.6f°, %.6f°", gps.latitude, gps.longitude)
         }
     }
 
@@ -477,7 +590,9 @@ class MainActivity : AppCompatActivity() {
         if (hasCameraPermission() && hasLocationPermission()) {
             binding.permissionOverlay.visibility = View.GONE
             startCamera()
+            gpsSearchStartedElapsedMs = SystemClock.elapsedRealtime()
             locationHelper.startUpdates()
+            refreshWatermarkAndHeader()
             refreshGalleryBadge()
         } else {
             requestRequiredPermissions()
@@ -545,7 +660,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvModePhoto.background = null
             binding.tvModePhoto.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             binding.tvModeVideo.setBackgroundResource(R.drawable.bg_mode_tab_active)
-            binding.tvModeVideo.setTextColor(ContextCompat.getColor(this, R.color.gold_on_primary))
+            binding.tvModeVideo.setTextColor(ContextCompat.getColor(this, R.color.ice_blue_on_primary))
             binding.btnCapture.contentDescription = if (isRecordingVideo) "Stop Video Recording" else "Record GPS Video"
             binding.viewShutterInner.setBackgroundResource(
                 if (isRecordingVideo) R.drawable.bg_shutter_inner_video_recording
@@ -555,7 +670,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvModeVideo.background = null
             binding.tvModeVideo.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
             binding.tvModePhoto.setBackgroundResource(R.drawable.bg_mode_tab_active)
-            binding.tvModePhoto.setTextColor(ContextCompat.getColor(this, R.color.gold_on_primary))
+            binding.tvModePhoto.setTextColor(ContextCompat.getColor(this, R.color.ice_blue_on_primary))
             binding.btnCapture.contentDescription = "Capture GPS Photo"
             binding.viewShutterInner.setBackgroundResource(R.drawable.bg_shutter_inner)
         }
@@ -822,7 +937,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnZoomIn.alpha = if (zoomRatio >= maxZoomRatio - 0.02f) 0.45f else 1.0f
 
         val closest = zoomPresetViews.minByOrNull { kotlin.math.abs(it.first - zoomRatio) }
-        val activeColor = ContextCompat.getColor(this, R.color.gold_on_primary)
+        val activeColor = ContextCompat.getColor(this, R.color.ice_blue_on_primary)
         val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
         zoomPresetViews.forEach { (preset, view) ->
             val isSelected = closest != null &&
@@ -976,99 +1091,14 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        PhotoStorageManager.cleanupStaleTempFiles(this@MainActivity)
-                        var editorTempFile: File? = null
-                        var directSavedUri: Uri? = null
-                        try {
-                            val rawSourceExif = PhotoStorageManager.readSourcePhotoExif(
-                                context = this@MainActivity,
-                                uri = Uri.fromFile(rawTempFile),
-                                filePath = rawTempFile.absolutePath
-                            )
-                            val oriented = PhotoStorageManager.decodeAndOrientTempCapture(
-                                tempFile = rawTempFile,
-                                isFrontCamera = isFront,
-                                preset = capturedConfig.resolutionPreset
-                            )
-                            if (oriented != null) {
-                                if (capturedConfig.openEditorAfterCapture) {
-                                    val tempOut = File(cacheDir, "edit_capture_$captureMomentMillis.jpg")
-                                    FileOutputStream(tempOut).use { out ->
-                                        oriented.compress(
-                                            Bitmap.CompressFormat.JPEG,
-                                            100,
-                                            out
-                                        )
-                                    }
-                                    PhotoStorageManager.applyCleanOriginalExifToFile(
-                                        filePath = tempOut.absolutePath,
-                                        originalExif = rawSourceExif,
-                                        originalCaptureMillis = captureMomentMillis,
-                                        originalGps = capturedGps
-                                    )
-                                    editorTempFile = tempOut
-                                } else {
-                                    directSavedUri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
-                                        context = this@MainActivity,
-                                        sourceBitmap = oriented,
-                                        config = capturedConfig,
-                                        gps = capturedGps,
-                                        captureDeviceMillis = captureMomentMillis,
-                                        originalCaptureGps = capturedGps,
-                                        originalSourceExif = rawSourceExif,
-                                        weatherSnapshot = capturedWeather
-                                    )
-                                }
-                                oriented.recycle()
-                            }
-                        } finally {
-                            if (rawTempFile.exists()) rawTempFile.delete()
-                        }
-
-                        withContext(Dispatchers.Main) {
-                            isCapturingPhoto = false
-                            binding.btnCapture.isEnabled = true
-
-                            if (capturedConfig.openEditorAfterCapture && editorTempFile != null && editorTempFile.exists()) {
-                                val editIntent = Intent(this@MainActivity, PostCaptureEditActivity::class.java).apply {
-                                    putExtra("temp_photo_path", editorTempFile.absolutePath)
-                                    putExtra("capture_millis", captureMomentMillis)
-                                    putExtra("gps_has_fix", capturedGps.hasFix)
-                                    putExtra("gps_lat", capturedGps.latitude)
-                                    putExtra("gps_lon", capturedGps.longitude)
-                                    putExtra("gps_has_alt", capturedGps.hasAltitude)
-                                    putExtra("gps_alt", capturedGps.altitudeMeters)
-                                    putExtra("gps_is_msl", capturedGps.isMslAltitude)
-                                    putExtra("gps_acc", capturedGps.accuracyMeters)
-                                    putExtra("gps_time", capturedGps.gpsTimestampMillis)
-                                    putExtra("gps_city", capturedGps.city)
-                                    putExtra("gps_district", capturedGps.district)
-                                    putExtra("gps_province", capturedGps.province)
-                                    putExtra("gps_country", capturedGps.country)
-                                    putExtra("gps_street", capturedGps.streetAddress)
-                                    putExtra("gps_offline", capturedGps.isOfflineAddress)
-                                    if (capturedWeather != null && capturedWeather.hasData) {
-                                        putExtra("weather_json", OpenMeteoWeatherProvider.weatherToJson(capturedWeather).toString())
-                                    }
-                                }
-                                postCaptureEditLauncher.launch(editIntent)
-                            } else if (!capturedConfig.openEditorAfterCapture && directSavedUri != null) {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Saved GPS photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                refreshGalleryBadge()
-                            } else {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Failed to process captured image",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    }
+                    processAutoSaveAndContinue(
+                        rawTempFile = rawTempFile,
+                        captureMomentMillis = captureMomentMillis,
+                        capturedConfig = capturedConfig,
+                        capturedGps = capturedGps,
+                        capturedWeather = capturedWeather,
+                        isFront = isFront
+                    )
                 }
 
                 override fun onError(exception: ImageCaptureException) {
@@ -1083,6 +1113,160 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+    }
+
+    private fun processAutoSaveAndContinue(
+        rawTempFile: File,
+        captureMomentMillis: Long,
+        capturedConfig: WatermarkConfig,
+        capturedGps: GpsSnapshot,
+        capturedWeather: WeatherSnapshot?,
+        isFront: Boolean
+    ) {
+        isCapturingPhoto = true
+        binding.btnCapture.isEnabled = false
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            PhotoStorageManager.cleanupStaleTempFiles(this@MainActivity)
+            var saveResult: SavedPhotoResult? = null
+            var fallbackTempFile: File? = null
+            try {
+                val rawSourceExif = PhotoStorageManager.readSourcePhotoExif(
+                    context = this@MainActivity,
+                    uri = Uri.fromFile(rawTempFile),
+                    filePath = rawTempFile.absolutePath
+                )
+                val oriented = PhotoStorageManager.decodeAndOrientTempCapture(
+                    tempFile = rawTempFile,
+                    isFrontCamera = isFront,
+                    preset = capturedConfig.resolutionPreset
+                )
+                if (oriented != null) {
+                    saveResult = PhotoStorageManager.processAndSaveWatermarkedPhotoWithResult(
+                        context = this@MainActivity,
+                        sourceBitmap = oriented,
+                        config = capturedConfig,
+                        gps = capturedGps,
+                        captureDeviceMillis = captureMomentMillis,
+                        originalCaptureGps = capturedGps,
+                        originalSourceExif = rawSourceExif,
+                        weatherSnapshot = capturedWeather
+                    )
+                    if (saveResult != null &&
+                        capturedConfig.openEditorAfterCapture &&
+                        AuthManager.isAdmin(this@MainActivity) &&
+                        saveResult.cleanBlobId.isNullOrBlank()
+                    ) {
+                        val tempOut = File(cacheDir, "edit_capture_$captureMomentMillis.jpg")
+                        FileOutputStream(tempOut).use { out ->
+                            oriented.compress(Bitmap.CompressFormat.JPEG, 100, out)
+                        }
+                        PhotoStorageManager.applyCleanOriginalExifToFile(
+                            filePath = tempOut.absolutePath,
+                            originalExif = rawSourceExif,
+                            originalCaptureMillis = captureMomentMillis,
+                            originalGps = capturedGps
+                        )
+                        fallbackTempFile = tempOut
+                    }
+                    oriented.recycle()
+                }
+            } catch (_: Exception) {
+                saveResult = null
+            }
+
+            if (saveResult != null) {
+                runCatching { if (rawTempFile.exists()) rawTempFile.delete() }
+            }
+
+            withContext(Dispatchers.Main) {
+                isCapturingPhoto = false
+                binding.btnCapture.isEnabled = true
+
+                val completed = saveResult
+                if (completed != null) {
+                    refreshGalleryBadge()
+                    if (capturedConfig.openEditorAfterCapture && AuthManager.isAdmin(this@MainActivity)) {
+                        val editIntent = Intent(this@MainActivity, PostCaptureEditActivity::class.java).apply {
+                            putExtra("saved_photo_uri", completed.uri.toString())
+                            putExtra("saved_photo_name", completed.displayName)
+                            putExtra("clean_blob_id", completed.cleanBlobId)
+                            fallbackTempFile?.takeIf { it.exists() }?.let {
+                                putExtra("temp_photo_path", it.absolutePath)
+                            }
+                            putExtra("capture_millis", captureMomentMillis)
+                            putExtra("gps_has_fix", capturedGps.hasFix)
+                            putExtra("gps_lat", capturedGps.latitude)
+                            putExtra("gps_lon", capturedGps.longitude)
+                            putExtra("gps_has_alt", capturedGps.hasAltitude)
+                            putExtra("gps_alt", capturedGps.altitudeMeters)
+                            putExtra("gps_is_msl", capturedGps.isMslAltitude)
+                            putExtra("gps_acc", capturedGps.accuracyMeters)
+                            putExtra("gps_time", capturedGps.gpsTimestampMillis)
+                            putExtra("gps_city", capturedGps.city)
+                            putExtra("gps_district", capturedGps.district)
+                            putExtra("gps_province", capturedGps.province)
+                            putExtra("gps_country", capturedGps.country)
+                            putExtra("gps_street", capturedGps.streetAddress)
+                            putExtra("gps_offline", capturedGps.isOfflineAddress)
+                            if (capturedWeather != null && capturedWeather.hasData) {
+                                putExtra("weather_json", OpenMeteoWeatherProvider.weatherToJson(capturedWeather).toString())
+                            }
+                        }
+                        postCaptureEditLauncher.launch(editIntent)
+                    } else {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Saved GPS photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else {
+                    fallbackTempFile?.let { runCatching { if (it.exists()) it.delete() } }
+                    showAutoSaveFailureDialog(
+                        rawTempFile = rawTempFile,
+                        captureMomentMillis = captureMomentMillis,
+                        capturedConfig = capturedConfig,
+                        capturedGps = capturedGps,
+                        capturedWeather = capturedWeather,
+                        isFront = isFront
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showAutoSaveFailureDialog(
+        rawTempFile: File,
+        captureMomentMillis: Long,
+        capturedConfig: WatermarkConfig,
+        capturedGps: GpsSnapshot,
+        capturedWeather: WeatherSnapshot?,
+        isFront: Boolean
+    ) {
+        if (isFinishing || isDestroyed) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Auto-Save Failed")
+            .setMessage("The photo could not be saved automatically to your gallery. Your raw capture is still safe.")
+            .setCancelable(false)
+            .setPositiveButton("Retry Save") { _, _ ->
+                if (!isCapturingPhoto && rawTempFile.exists()) {
+                    processAutoSaveAndContinue(
+                        rawTempFile = rawTempFile,
+                        captureMomentMillis = captureMomentMillis,
+                        capturedConfig = capturedConfig,
+                        capturedGps = capturedGps,
+                        capturedWeather = capturedWeather,
+                        isFront = isFront
+                    )
+                } else if (!rawTempFile.exists()) {
+                    Toast.makeText(this, "Raw capture file unavailable", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Discard") { _, _ ->
+                runCatching { if (rawTempFile.exists()) rawTempFile.delete() }
+            }
+            .show()
     }
 
     @SuppressLint("MissingPermission")

@@ -8,6 +8,9 @@ import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
@@ -56,6 +59,13 @@ class LocationMapPickerActivity : AppCompatActivity(), OnMapReadyCallback {
 
         binding = ActivityLocationMapPickerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        val baseTop = binding.root.paddingTop
+        val baseBottom = binding.root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.updatePadding(top = baseTop + bars.top, bottom = baseBottom + bars.bottom)
+            insets
+        }
 
         selectedLat = intent.getDoubleExtra("initial_lat", 31.520370).takeIf { it != 0.0 } ?: 31.520370
         selectedLon = intent.getDoubleExtra("initial_lon", 74.358749).takeIf { it != 0.0 } ?: 74.358749
@@ -127,7 +137,7 @@ class LocationMapPickerActivity : AppCompatActivity(), OnMapReadyCallback {
                 MarkerOptions()
                     .position(point)
                     .title("Selected GPS Pin")
-                    .icon(BitmapDescriptorFactory.defaultMarker(42f))
+                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
             )
         } else {
             activeMarker?.position = point

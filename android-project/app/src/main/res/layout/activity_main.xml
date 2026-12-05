@@ -17,7 +17,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent" />
 
-    <!-- White flash overlay for photo capture feedback -->
+    <!-- Subtle capture flash feedback -->
     <View
         android:id="@+id/shutterFlashOverlay"
         android:layout_width="0dp"
@@ -30,7 +30,7 @@
         app:layout_constraintStart_toStartOf="@id/viewFinder"
         app:layout_constraintEnd_toEndOf="@id/viewFinder" />
 
-    <!-- Top Dark Navy Translucent Control Bar with PERA SHAMAIL GPS Logo -->
+    <!-- Top Midnight Navy Translucent Control Bar -->
     <LinearLayout
         android:id="@+id/topControlBar"
         android:layout_width="0dp"
@@ -49,9 +49,9 @@
             android:layout_width="36dp"
             android:layout_height="36dp"
             android:layout_marginEnd="10dp"
-            android:contentDescription="PERA SHAMAIL GPS Logo"
+            android:contentDescription="GPS Cam by Shamail Logo"
             android:scaleType="fitCenter"
-            android:src="@drawable/default_org_logo" />
+            android:src="@drawable/ic_gps_cam_toolbar_logo" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -65,7 +65,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/app_name"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_bright"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -75,7 +75,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Acquiring GPS fix..."
+                android:text="Searching GPS satellites..."
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
         </LinearLayout>
@@ -84,7 +84,7 @@
             android:id="@+id/btnFlash"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="36dp"
             android:layout_marginEnd="6dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
@@ -98,32 +98,111 @@
             app:icon="@drawable/ic_flash_auto"
             app:iconPadding="4dp"
             app:iconSize="16dp"
-            app:iconTint="@color/gold_bright" />
+            app:iconTint="@color/ice_blue_primary"
+            app:strokeColor="@color/navy_border"
+            app:strokeWidth="1dp" />
 
         <ImageButton
             android:id="@+id/btnSettings"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
             android:background="@drawable/bg_card_navy"
             android:contentDescription="Settings"
             android:padding="8dp"
             android:src="@drawable/ic_settings"
-            app:tint="@color/gold_bright" />
+            app:tint="@color/ice_blue_primary" />
     </LinearLayout>
 
-    <!-- Live Video Recording Timer Pill at Top -->
+    <!-- Compact Live GPS Telemetry Panel -->
+    <LinearLayout
+        android:id="@+id/cardGpsInfoPanel"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/bg_gps_panel"
+        android:orientation="vertical"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="7dp"
+        app:layout_constraintTop_toBottomOf="@id/topControlBar"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <View
+                android:id="@+id/viewGpsStatusDot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_status_dot" />
+
+            <TextView
+                android:id="@+id/tvGpsStateHeadline"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Searching GPS satellites"
+                android:textColor="@color/text_primary"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvGpsDateTimeLine"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="--"
+                android:textColor="@color/ice_blue_bright"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvGpsCoordsLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:maxLines="1"
+            android:text="Acquiring satellite coordinates..."
+            android:textColor="@color/text_secondary"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/tvGpsAddressLine"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Waiting for valid location"
+            android:textColor="@color/text_muted"
+            android:textSize="10sp" />
+    </LinearLayout>
+
+    <!-- Live Video Recording Timer Badge -->
     <LinearLayout
         android:id="@+id/llRecTimer"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="8dp"
         android:background="@drawable/bg_rec_timer"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="12dp"
         android:paddingVertical="5dp"
         android:visibility="gone"
-        app:layout_constraintTop_toBottomOf="@id/topControlBar"
+        app:layout_constraintTop_toBottomOf="@id/cardGpsInfoPanel"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
@@ -167,19 +246,19 @@
             android:layout_width="16dp"
             android:layout_height="16dp"
             android:layout_marginEnd="8dp"
-            android:indeterminateTint="@color/gold_bright" />
+            android:indeterminateTint="@color/ice_blue_primary" />
 
         <TextView
             android:id="@+id/tvVideoProcessingStatus"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Applying GPS watermark to video..."
-            android:textColor="@color/gold_bright"
+            android:textColor="@color/ice_blue_bright"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- CameraX Zoom Controls (- / Dynamic Presets / + / 1x Reset + Smooth Slider) -->
+    <!-- CameraX Zoom Controls (- / Dynamic Presets / + / Reset + Smooth Slider) -->
     <LinearLayout
         android:id="@+id/llZoomControls"
         android:layout_width="0dp"
@@ -212,7 +291,7 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:text="-"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -235,7 +314,7 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:text="+"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_primary"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
@@ -252,7 +331,7 @@
                 android:minWidth="48dp"
                 android:paddingHorizontal="8dp"
                 android:text="Reset"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_bright"
                 android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -271,7 +350,7 @@
                 android:fontFamily="monospace"
                 android:gravity="center_vertical|start"
                 android:text="1.0x"
-                android:textColor="@color/gold_bright"
+                android:textColor="@color/ice_blue_bright"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
@@ -286,9 +365,9 @@
                 android:valueTo="2.0"
                 app:haloRadius="14dp"
                 app:labelBehavior="gone"
-                app:thumbColor="@color/gold_bright"
+                app:thumbColor="@color/ice_blue_bright"
                 app:thumbRadius="7dp"
-                app:trackColorActive="@color/gold_primary"
+                app:trackColorActive="@color/ice_blue_primary"
                 app:trackColorInactive="@color/navy_border"
                 app:trackHeight="3dp" />
         </LinearLayout>
@@ -311,13 +390,13 @@
             android:id="@+id/btnGalleryGps"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginEnd="8dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:paddingHorizontal="12dp"
             android:text="Gallery GPS Camera"
-            android:textColor="@color/gold_bright"
+            android:textColor="@color/ice_blue_bright"
             android:textSize="11sp"
             android:textStyle="bold"
             app:backgroundTint="@color/navy_scrim"
@@ -325,27 +404,27 @@
             app:icon="@drawable/ic_photo_library"
             app:iconPadding="5dp"
             app:iconSize="15dp"
-            app:iconTint="@color/gold_bright"
-            app:strokeColor="@color/gold_primary"
+            app:iconTint="@color/ice_blue_primary"
+            app:strokeColor="@color/ice_blue_primary"
             app:strokeWidth="1.2dp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnTimestampMode"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:paddingHorizontal="12dp"
             android:text="Date &amp; Time"
-            android:textColor="@color/gold_on_primary"
+            android:textColor="@color/ice_blue_on_primary"
             android:textSize="11sp"
             android:textStyle="bold"
-            app:backgroundTint="@color/gold_primary"
+            app:backgroundTint="@color/ice_blue_primary"
             app:cornerRadius="10dp"
             app:icon="@drawable/ic_schedule"
             app:iconPadding="5dp"
             app:iconSize="15dp"
-            app:iconTint="@color/gold_on_primary" />
+            app:iconTint="@color/ice_blue_on_primary" />
     </LinearLayout>
 
     <!-- Live Watermark Overlay Positioned at Bottom of Viewfinder -->
@@ -365,7 +444,7 @@
             android:layout_height="wrap_content" />
     </FrameLayout>
 
-    <!-- Bottom Dark Navy Camera Deck with Photo/Video Switcher + Gold Controls -->
+    <!-- Bottom Midnight Navy Camera Deck -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/bottomControlBar"
         android:layout_width="0dp"
@@ -378,7 +457,7 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintEnd_toEndOf="parent">
 
-        <!-- Clean Photo / Video Mode Toggle Above Shutter -->
+        <!-- Photo / Video Mode Switcher -->
         <LinearLayout
             android:id="@+id/llCameraModeSwitcher"
             android:layout_width="wrap_content"
@@ -393,18 +472,18 @@
 
             <TextView
                 android:id="@+id/tvModePhoto"
-                android:layout_width="80dp"
+                android:layout_width="82dp"
                 android:layout_height="match_parent"
                 android:background="@drawable/bg_mode_tab_active"
                 android:gravity="center"
                 android:text="PHOTO"
-                android:textColor="@color/gold_on_primary"
+                android:textColor="@color/ice_blue_on_primary"
                 android:textSize="11sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvModeVideo"
-                android:layout_width="80dp"
+                android:layout_width="82dp"
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:text="VIDEO"
@@ -420,7 +499,7 @@
             android:layout_height="56dp"
             app:cardBackgroundColor="@color/navy_card"
             app:cardCornerRadius="14dp"
-            app:strokeColor="@color/gold_primary"
+            app:strokeColor="@color/ice_blue_primary"
             app:strokeWidth="1.5dp"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="@id/btnCapture"
@@ -442,11 +521,11 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="bottom|end"
-                    android:background="#CC070D19"
+                    android:background="#D90B1220"
                     android:paddingHorizontal="5dp"
                     android:paddingVertical="1dp"
                     android:text="0"
-                    android:textColor="@color/gold_bright"
+                    android:textColor="@color/ice_blue_bright"
                     android:textSize="10sp"
                     android:textStyle="bold" />
             </FrameLayout>
@@ -484,7 +563,7 @@
             android:contentDescription="Switch Front or Rear Camera"
             android:padding="14dp"
             android:src="@drawable/ic_cameraswitch"
-            app:tint="@color/gold_bright"
+            app:tint="@color/ice_blue_primary"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="@id/btnCapture"
             app:layout_constraintBottom_toBottomOf="@id/btnCapture" />
@@ -507,18 +586,19 @@
         app:layout_constraintEnd_toEndOf="parent">
 
         <ImageView
-            android:layout_width="88dp"
-            android:layout_height="88dp"
+            android:layout_width="112dp"
+            android:layout_height="112dp"
             android:layout_marginBottom="16dp"
-            android:contentDescription="PERA SHAMAIL GPS Emblem"
-            android:src="@drawable/default_org_logo" />
+            android:contentDescription="GPS Cam by Shamail Logo"
+            android:scaleType="fitCenter"
+            android:src="@drawable/gps_cam_brand_logo" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:text="Camera &amp; GPS Access Required"
-            android:textColor="@color/gold_bright"
+            android:textColor="@color/ice_blue_bright"
             android:textSize="20sp"
             android:textStyle="bold" />
 
@@ -528,7 +608,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:gravity="center"
-            android:text="Gps cam by shamail requires Camera access to capture photos and Location access to embed accurate GPS coordinates and SHAMAIL PERA watermarks."
+            android:text="GPS Cam by Shamail requires Camera access to capture photos and Location access to embed accurate GPS coordinates and watermarks."
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 
@@ -539,9 +619,9 @@
             android:layout_marginTop="24dp"
             android:paddingHorizontal="24dp"
             android:text="Grant Permissions"
-            android:textColor="@color/gold_on_primary"
+            android:textColor="@color/ice_blue_on_primary"
             android:textStyle="bold"
-            app:backgroundTint="@color/gold_primary"
+            app:backgroundTint="@color/ice_blue_primary"
             app:cornerRadius="12dp" />
     </LinearLayout>
 

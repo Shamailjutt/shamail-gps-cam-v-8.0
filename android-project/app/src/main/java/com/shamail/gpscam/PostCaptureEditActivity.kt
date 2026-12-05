@@ -3,18 +3,23 @@ package com.shamail.gpscam
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.shamail.gpscam.data.AppPreferences
 import com.shamail.gpscam.data.AuthManager
 import com.shamail.gpscam.data.GpsSnapshot
 import com.shamail.gpscam.data.LocationSource
+import com.shamail.gpscam.data.ResolutionPreset
 import com.shamail.gpscam.data.SavedLocationDatabase
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
@@ -59,11 +64,17 @@ class PostCaptureEditActivity : AppCompatActivity() {
     private var captureMomentMillis: Long = System.currentTimeMillis()
 
     private var sourceTempFile: File? = null
+    private var initialSavedPhotoUri: Uri? = null
+    private var initialSavedPhotoName: String? = null
+    private var cleanBlobId: String? = null
+    private var initialResolvedMillis: Long = 0L
+    private var initial24HourFormat: Boolean = false
     private var isVideoMode: Boolean = false
     private var previewBaseBitmap: Bitmap? = null
     private var currentPreviewWatermarked: Bitmap? = null
     private var logoBitmap: Bitmap? = null
     private var isSaving = false
+    private var isDiscarding = false
 
     private val isoDateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
         isLenient = false
@@ -126,30 +137,40 @@ class PostCaptureEditActivity : AppCompatActivity() {
         }
         binding = ActivityPostCaptureEditBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        applySystemBarInsets()
 
         prefs = AppPreferences(this)
         workingConfig = prefs.loadConfig()
 
         val vidPath = intent.getStringExtra("temp_video_path")
         val photoPath = intent.getStringExtra("temp_photo_path")
-        isVideoMode = !vidPath.isNullOrBlank()
-        val tempPath = vidPath?.ifBlank { null } ?: photoPath
-        if (tempPath.isNullOrBlank()) {
-            finish()
-            return
-        }
-        val f = File(tempPath)
-        if (!f.exists()) {
-            finish()
-            return
-        }
-        sourceTempFile = f
+        val savedUriStr = intent.getStringExtra("saved_photo_uri")
+        initialSavedPhotoName = intent.getStringExtra("saved_photo_name")
+        cleanBlobId = intent.getStringExtra("clean_blob_id")?.takeIf { it.isNotBlank() }
+        initialSavedPhotoUri = savedUriStr?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
 
+        isVideoMode = !vidPath.isNullOrBlank()
         if (isVideoMode) {
+            val f = vidPath?.let { File(it) }?.takeIf { it.exists() }
+            if (f == null) {
+                finish()
+                return
+            }
+            sourceTempFile = f
             binding.btnSaveTop.text = "Save Video"
             binding.btnPostSaveBottom.text = "Save Video"
             binding.btnPostPlayVideo.visibility = View.VISIBLE
             binding.vvPostVideo.setVideoPath(f.absolutePath)
+        } else {
+            val f = photoPath?.takeIf { it.isNotBlank() }?.let { File(it) }?.takeIf { it.exists() }
+            sourceTempFile = f
+            val hasCleanBlob = cleanBlobId?.let {
+                PhotoStorageManager.getCleanOriginalBlobFile(this, it) != null
+            } == true
+            if (f == null && !hasCleanBlob && initialSavedPhotoUri == null) {
+                finish()
+                return
+            }
         }
 
         captureMomentMillis = intent.getLongExtra("capture_millis", System.currentTimeMillis())
@@ -176,13 +197,27 @@ class PostCaptureEditActivity : AppCompatActivity() {
         gpsTimeline = PhotoStorageManager.jsonStringToGpsTimeline(intent.getStringExtra("gps_timeline_json"))
         hasCustomLocationOverride = false
 
-        val initialMillis = workingConfig.resolveTimestampMillis(workingGps, captureMomentMillis)
+        val initialMillis = PhotoMetadataEngine.normalizeToSecondMillis(
+            workingConfig.resolveTimestampMillis(workingGps, captureMomentMillis)
+        )
+        initialResolvedMillis = initialMillis
+        initial24HourFormat = workingConfig.is24HourFormat
         workingConfig = workingConfig.copy(manualTimestampMillis = initialMillis)
 
         logoBitmap = WatermarkRenderer.loadLogoBitmap(this, workingConfig)
         populateInitialFields(initialMillis)
         bindActions()
         loadPreviewBitmapAsync()
+    }
+
+    private fun applySystemBarInsets() {
+        val basePadTop = binding.root.paddingTop
+        val basePadBottom = binding.root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.updatePadding(top = basePadTop + bars.top, bottom = basePadBottom + bars.bottom)
+            insets
+        }
     }
 
     override fun onResume() {
@@ -505,27 +540,52 @@ class PostCaptureEditActivity : AppCompatActivity() {
     }
 
     private fun loadPreviewBitmapAsync() {
-        val file = sourceTempFile ?: return
+        val file = sourceTempFile
+        val blobId = cleanBlobId
+        val savedName = initialSavedPhotoName
+        val cfgSnap = workingConfig.copy()
+
         lifecycleScope.launch(Dispatchers.IO) {
             val decoded = if (isVideoMode) {
-                PhotoStorageManager.loadVideoFrameBitmap(
-                    context = this@PostCaptureEditActivity,
-                    uri = null,
-                    filePath = file.absolutePath,
-                    timeUs = 0L
-                )
-            } else {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.absolutePath, bounds)
-                val longEdge = max(bounds.outWidth, bounds.outHeight)
-                var sample = 1
-                while (longEdge / sample > 1280) {
-                    sample *= 2
+                file?.let {
+                    PhotoStorageManager.loadVideoFrameBitmap(
+                        context = this@PostCaptureEditActivity,
+                        uri = null,
+                        filePath = it.absolutePath,
+                        timeUs = 0L
+                    )
                 }
-                BitmapFactory.decodeFile(
-                    file.absolutePath,
-                    BitmapFactory.Options().apply { inSampleSize = sample }
-                )
+            } else {
+                val fromBlob = blobId?.let {
+                    PhotoStorageManager.loadCleanBlobBitmap(
+                        context = this@PostCaptureEditActivity,
+                        cleanBlobId = it,
+                        preset = ResolutionPreset.FHD
+                    )
+                }
+                val fromCacheName = if (fromBlob == null && !savedName.isNullOrBlank()) {
+                    PhotoStorageManager.loadCachedCleanOriginalContext(
+                        context = this@PostCaptureEditActivity,
+                        displayName = savedName,
+                        fallbackConfig = cfgSnap,
+                        preset = ResolutionPreset.FHD
+                    )?.sourceBitmap
+                } else {
+                    null
+                }
+                fromBlob ?: fromCacheName ?: file?.let { f ->
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(f.absolutePath, bounds)
+                    val longEdge = max(bounds.outWidth, bounds.outHeight)
+                    var sample = 1
+                    while (longEdge / sample > 1280) {
+                        sample *= 2
+                    }
+                    BitmapFactory.decodeFile(
+                        f.absolutePath,
+                        BitmapFactory.Options().apply { inSampleSize = sample }
+                    )
+                }
             }
             previewBaseBitmap = decoded
             withContext(Dispatchers.Main) {
@@ -625,11 +685,9 @@ class PostCaptureEditActivity : AppCompatActivity() {
             discardAndFinish()
             return
         }
-        if (isSaving) return
-        val file = sourceTempFile ?: return
-        isSaving = true
-        binding.btnSaveTop.isEnabled = false
-        binding.btnPostSaveBottom.isEnabled = false
+        if (isSaving || isDiscarding) return
+        val file = sourceTempFile
+        if (isVideoMode && file == null) return
 
         // Apply any typed changes in the date/time or location fields before saving
         parseTypedDateTime()?.let { typedMs ->
@@ -637,7 +695,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
                 workingConfig.resolveTimestampMillis(workingGps, captureMomentMillis)
             )
             val normalizedTyped = PhotoMetadataEngine.normalizeToSecondMillis(typedMs)
-            if (kotlin.math.abs(normalizedTyped - currentResolved) >= 1000L) {
+            if (abs(normalizedTyped - currentResolved) >= 1000L) {
                 workingConfig = workingConfig.copy(
                     timestampMode = TimestampMode.MANUAL,
                     manualTimestampMillis = normalizedTyped
@@ -654,6 +712,11 @@ class PostCaptureEditActivity : AppCompatActivity() {
         )
 
         if (isVideoMode) {
+            val videoFile = file ?: return
+            isSaving = true
+            binding.btnSaveTop.isEnabled = false
+            binding.btnPostSaveBottom.isEnabled = false
+
             if (binding.vvPostVideo.isPlaying) {
                 binding.vvPostVideo.stopPlayback()
             }
@@ -669,7 +732,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
                 val savedPair = try {
                     PhotoStorageManager.processAndSaveWatermarkedVideo(
                         context = this@PostCaptureEditActivity,
-                        sourceFile = file,
+                        sourceFile = videoFile,
                         config = finalConfig,
                         gps = finalGps,
                         gpsTimeline = finalTimeline,
@@ -684,7 +747,7 @@ class PostCaptureEditActivity : AppCompatActivity() {
                         }
                     }
                 } finally {
-                    if (file.exists()) file.delete()
+                    if (videoFile.exists()) videoFile.delete()
                 }
                 withContext(Dispatchers.Main) {
                     isSaving = false
@@ -714,45 +777,122 @@ class PostCaptureEditActivity : AppCompatActivity() {
 
         val hasCustomLocation = finalGps.locationSource != LocationSource.LIVE_GPS ||
             finalGps.buildLocationHeadline() != capturedOriginalGps.buildLocationHeadline() ||
-            finalGps.streetAddress != capturedOriginalGps.streetAddress
+            finalGps.streetAddress != capturedOriginalGps.streetAddress ||
+            abs(finalGps.latitude - capturedOriginalGps.latitude) > 0.0001 ||
+            abs(finalGps.longitude - capturedOriginalGps.longitude) > 0.0001
+
+        val timestampEdited = abs(targetMillis - initialResolvedMillis) >= 1000L
+        val formatEdited = finalConfig.is24HourFormat != initial24HourFormat
+        val hasAnyEdit = timestampEdited || hasCustomLocation || hasCustomLocationOverride || formatEdited
+
+        if (initialSavedPhotoUri != null && !hasAnyEdit) {
+            Toast.makeText(
+                this,
+                "Photo saved to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}",
+                Toast.LENGTH_SHORT
+            ).show()
+            setResult(RESULT_OK)
+            finish()
+            return
+        }
+
+        isSaving = true
+        binding.btnSaveTop.isEnabled = false
+        binding.btnPostSaveBottom.isEnabled = false
+        binding.btnRetakeTop.isEnabled = false
+        binding.btnPostRetake.isEnabled = false
+
+        val existingUri = initialSavedPhotoUri
+        val existingName = initialSavedPhotoName
+        val existingBlob = cleanBlobId
 
         lifecycleScope.launch(Dispatchers.IO) {
             val finalWeather = resolveWeatherForState(finalConfig, finalGps, targetMillis)
-            val rawExif = PhotoStorageManager.readSourcePhotoExif(
-                context = this@PostCaptureEditActivity,
-                uri = android.net.Uri.fromFile(file),
-                filePath = file.absolutePath
-            )
-            val fullResBitmap = BitmapFactory.decodeFile(file.absolutePath)
+            val blobFile = existingBlob?.let { PhotoStorageManager.getCleanOriginalBlobFile(this@PostCaptureEditActivity, it) }
+            val rawExif = when {
+                blobFile != null -> PhotoStorageManager.readSourcePhotoExif(
+                    context = this@PostCaptureEditActivity,
+                    uri = Uri.fromFile(blobFile),
+                    filePath = blobFile.absolutePath
+                )
+                file != null -> PhotoStorageManager.readSourcePhotoExif(
+                    context = this@PostCaptureEditActivity,
+                    uri = Uri.fromFile(file),
+                    filePath = file.absolutePath
+                )
+                existingUri != null -> PhotoStorageManager.readSourcePhotoExif(
+                    context = this@PostCaptureEditActivity,
+                    uri = existingUri,
+                    filePath = null
+                )
+                else -> null
+            }
+
+            val fullResBitmap = when {
+                existingBlob != null -> PhotoStorageManager.loadCleanBlobBitmap(
+                    context = this@PostCaptureEditActivity,
+                    cleanBlobId = existingBlob,
+                    preset = finalConfig.resolutionPreset
+                )
+                !existingName.isNullOrBlank() -> PhotoStorageManager.loadCachedCleanOriginalContext(
+                    context = this@PostCaptureEditActivity,
+                    displayName = existingName,
+                    fallbackConfig = finalConfig,
+                    preset = finalConfig.resolutionPreset
+                )?.sourceBitmap
+                else -> null
+            } ?: file?.let {
+                PhotoStorageManager.decodeAndOrientTempCapture(
+                    tempFile = it,
+                    isFrontCamera = false,
+                    preset = finalConfig.resolutionPreset
+                )
+            }
+
             var cleanBackupFailed = false
-            val savedUri = if (fullResBitmap != null) {
-                val uri = PhotoStorageManager.processAndSaveWatermarkedPhoto(
+            val newSaveResult = if (fullResBitmap != null) {
+                val res = PhotoStorageManager.processAndSaveWatermarkedPhotoWithResult(
                     context = this@PostCaptureEditActivity,
                     sourceBitmap = fullResBitmap,
                     config = finalConfig,
                     gps = finalGps,
                     captureDeviceMillis = captureMomentMillis,
                     isGalleryImport = false,
-                    hasCustomOverrides = hasCustomLocation,
+                    hasCustomOverrides = hasCustomLocation || hasCustomLocationOverride,
                     originalCaptureGps = capturedOriginalGps,
                     originalSourceExif = rawExif,
+                    sourceDisplayName = existingName,
                     weatherSnapshot = finalWeather,
+                    existingCleanBlobId = existingBlob,
+                    cleanOriginalSourceBitmap = fullResBitmap,
                     onCleanBackupFailed = { cleanBackupFailed = true }
                 )
-                fullResBitmap.recycle()
-                uri
+                if (!fullResBitmap.isRecycled) fullResBitmap.recycle()
+                res
             } else {
                 null
             }
-            if (file.exists()) file.delete()
+
+            if (newSaveResult != null) {
+                if (existingUri != null) {
+                    PhotoStorageManager.deleteAutoSavedSessionCopy(
+                        context = this@PostCaptureEditActivity,
+                        savedUri = existingUri,
+                        displayName = existingName,
+                        cleanBlobId = existingBlob,
+                        deleteUnusedBlob = false
+                    )
+                }
+                file?.let { if (it.exists()) it.delete() }
+            }
 
             withContext(Dispatchers.Main) {
                 isSaving = false
-                if (savedUri != null) {
+                if (newSaveResult != null) {
                     val msg = if (cleanBackupFailed) {
-                        "Saved watermarked photo (warning: clean original backup failed)"
+                        "Saved updated GPS photo (warning: clean original backup failed)"
                     } else {
-                        "Saved watermarked photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}"
+                        "Saved updated GPS photo to ${PhotoStorageManager.RELATIVE_PICTURES_PATH}"
                     }
                     Toast.makeText(
                         this@PostCaptureEditActivity,
@@ -764,9 +904,11 @@ class PostCaptureEditActivity : AppCompatActivity() {
                 } else {
                     binding.btnSaveTop.isEnabled = true
                     binding.btnPostSaveBottom.isEnabled = true
+                    binding.btnRetakeTop.isEnabled = true
+                    binding.btnPostRetake.isEnabled = true
                     Toast.makeText(
                         this@PostCaptureEditActivity,
-                        "Failed to save watermarked photo",
+                        "Failed to save updated GPS photo",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -775,12 +917,42 @@ class PostCaptureEditActivity : AppCompatActivity() {
     }
 
     private fun discardAndFinish() {
+        if (isSaving || isDiscarding) return
+        isDiscarding = true
+        binding.btnRetakeTop.isEnabled = false
+        binding.btnPostRetake.isEnabled = false
+        binding.btnSaveTop.isEnabled = false
+        binding.btnPostSaveBottom.isEnabled = false
+
         if (isVideoMode) {
             runCatching { binding.vvPostVideo.stopPlayback() }
+            sourceTempFile?.let { runCatching { if (it.exists()) it.delete() } }
+            setResult(RESULT_CANCELED)
+            finish()
+            return
         }
-        sourceTempFile?.let { if (it.exists()) it.delete() }
-        setResult(RESULT_CANCELED)
-        finish()
+
+        val uriToDelete = initialSavedPhotoUri
+        val nameToDelete = initialSavedPhotoName
+        val blobToCleanup = cleanBlobId
+        val tempToDelete = sourceTempFile
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (uriToDelete != null || !nameToDelete.isNullOrBlank()) {
+                PhotoStorageManager.deleteAutoSavedSessionCopy(
+                    context = this@PostCaptureEditActivity,
+                    savedUri = uriToDelete,
+                    displayName = nameToDelete,
+                    cleanBlobId = blobToCleanup,
+                    deleteUnusedBlob = true
+                )
+            }
+            tempToDelete?.let { runCatching { if (it.exists()) it.delete() } }
+            withContext(Dispatchers.Main) {
+                setResult(RESULT_CANCELED)
+                finish()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -788,6 +960,8 @@ class PostCaptureEditActivity : AppCompatActivity() {
         if (isVideoMode) {
             runCatching { binding.vvPostVideo.stopPlayback() }
         }
+        binding.ivCapturedPreview.setImageDrawable(null)
+        currentPreviewWatermarked?.let { if (!it.isRecycled && it != previewBaseBitmap) it.recycle() }
         previewBaseBitmap?.let { if (!it.isRecycled) it.recycle() }
     }
 }

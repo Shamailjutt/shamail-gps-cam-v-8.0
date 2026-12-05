@@ -132,6 +132,13 @@ data class EditableVideoContext(
     val weather: WeatherSnapshot? = null
 )
 
+data class SavedPhotoResult(
+    val uri: Uri,
+    val displayName: String,
+    val cleanBlobId: String?,
+    val cleanBackupOk: Boolean
+)
+
 object PhotoStorageManager {
 
     const val SUBFOLDER_NAME = "GpsCamByShamail"
@@ -338,6 +345,44 @@ object PhotoStorageManager {
         cleanOriginalSourceBitmap: Bitmap? = null,
         onCleanBackupFailed: (() -> Unit)? = null
     ): Uri? {
+        return processAndSaveWatermarkedPhotoWithResult(
+            context = context,
+            sourceBitmap = sourceBitmap,
+            config = config,
+            gps = gps,
+            captureDeviceMillis = captureDeviceMillis,
+            isGalleryImport = isGalleryImport,
+            hasCustomOverrides = hasCustomOverrides,
+            originalCaptureGps = originalCaptureGps,
+            originalSourceExif = originalSourceExif,
+            sourceDisplayName = sourceDisplayName,
+            weatherSnapshot = weatherSnapshot,
+            forceOpaqueBackground = forceOpaqueBackground,
+            persistCleanSource = persistCleanSource,
+            existingCleanBlobId = existingCleanBlobId,
+            cleanOriginalSourceBitmap = cleanOriginalSourceBitmap,
+            onCleanBackupFailed = onCleanBackupFailed
+        )?.uri
+    }
+
+    fun processAndSaveWatermarkedPhotoWithResult(
+        context: Context,
+        sourceBitmap: Bitmap,
+        config: WatermarkConfig,
+        gps: GpsSnapshot,
+        captureDeviceMillis: Long = System.currentTimeMillis(),
+        isGalleryImport: Boolean = false,
+        hasCustomOverrides: Boolean = false,
+        originalCaptureGps: GpsSnapshot? = null,
+        originalSourceExif: SourceExifSnapshot? = null,
+        sourceDisplayName: String? = null,
+        weatherSnapshot: WeatherSnapshot? = null,
+        forceOpaqueBackground: Boolean = false,
+        persistCleanSource: Boolean = true,
+        existingCleanBlobId: String? = null,
+        cleanOriginalSourceBitmap: Bitmap? = null,
+        onCleanBackupFailed: (() -> Unit)? = null
+    ): SavedPhotoResult? {
         val displayedMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             config.resolveTimestampMillis(gps, captureDeviceMillis)
         )
@@ -451,8 +496,13 @@ object PhotoStorageManager {
             isGalleryImport = isGalleryImport
         )
 
+        var resolvedSavedName = fileName
+        var resolvedBlobId: String? = existingCleanBlobId
+        var resolvedBackupOk = true
+
         if (savedUri != null) {
             val actualFileName = queryMediaStoreDisplayName(context, savedUri)?.takeIf { it.isNotBlank() } ?: fileName
+            resolvedSavedName = actualFileName
             val existingSourceRecord = sourceDisplayName?.let { loadHistoryRecordByName(context, it) }
             val preservedOrigMillis = existingSourceRecord?.originalCaptureMillis
                 ?: (if (isGalleryImport || existingCleanBlobId != null) originalSourceExif?.dateTimeMillis else null)
@@ -472,7 +522,7 @@ object PhotoStorageManager {
             }
             if (persistCleanSource) {
                 val backupBitmap = cleanOriginalSourceBitmap?.takeIf { !it.isRecycled } ?: sourceBitmap
-                val backupOk = persistCleanSourceBackup(
+                val savedBlobId = persistCleanSourceBackupWithId(
                     context = context,
                     displayName = actualFileName,
                     cleanSourceBitmap = backupBitmap,
@@ -485,7 +535,9 @@ object PhotoStorageManager {
                     originalSourceExif = originalSourceExif,
                     originalCaptureGps = preservedOrigGps
                 )
-                if (!backupOk) {
+                resolvedBlobId = savedBlobId ?: existingCleanBlobId
+                resolvedBackupOk = savedBlobId != null
+                if (!resolvedBackupOk) {
                     Log.w("ShamailMeta", "Clean original backup could not be persisted for $actualFileName")
                     onCleanBackupFailed?.invoke()
                 }
@@ -549,7 +601,14 @@ object PhotoStorageManager {
         if (watermarked != sourceBitmap && !watermarked.isRecycled) {
             watermarked.recycle()
         }
-        return savedUri
+        return savedUri?.let {
+            SavedPhotoResult(
+                uri = it,
+                displayName = resolvedSavedName,
+                cleanBlobId = resolvedBlobId,
+                cleanBackupOk = resolvedBackupOk
+            )
+        }
     }
 
     fun loadCachedCleanOriginalContext(
@@ -612,14 +671,18 @@ object PhotoStorageManager {
         cleanBlobId: String,
         preset: ResolutionPreset = ResolutionPreset.MAX
     ): Bitmap? {
-        if (cleanBlobId.isBlank()) return null
-        val blobFile = File(File(File(context.filesDir, SOURCE_CACHE_DIR), SOURCE_BLOBS_SUBDIR), "$cleanBlobId.jpg")
-        if (!blobFile.exists()) return null
+        val blobFile = getCleanOriginalBlobFile(context, cleanBlobId) ?: return null
         return decodeAndOrientTempCapture(
             tempFile = blobFile,
             isFrontCamera = false,
             preset = preset
         )
+    }
+
+    fun getCleanOriginalBlobFile(context: Context, cleanBlobId: String): File? {
+        if (cleanBlobId.isBlank()) return null
+        val blobFile = File(File(File(context.filesDir, SOURCE_CACHE_DIR), SOURCE_BLOBS_SUBDIR), "$cleanBlobId.jpg")
+        return blobFile.takeIf { it.exists() && it.length() > 0L }
     }
 
     fun findCleanOriginalBySignature(
@@ -1780,6 +1843,47 @@ object PhotoStorageManager {
         }
     }
 
+    fun deleteAutoSavedSessionCopy(
+        context: Context,
+        savedUri: Uri?,
+        displayName: String?,
+        cleanBlobId: String?,
+        deleteUnusedBlob: Boolean
+    ): Boolean {
+        var mediaDeleted = false
+        if (savedUri != null) {
+            mediaDeleted = runCatching {
+                context.contentResolver.delete(savedUri, null, null) > 0
+            }.getOrDefault(false)
+            if (!mediaDeleted && savedUri.scheme == "file" && !savedUri.path.isNullOrBlank()) {
+                mediaDeleted = runCatching { File(savedUri.path!!).delete() }.getOrDefault(false)
+            }
+        }
+        val resolvedName = displayName?.takeIf { it.isNotBlank() }
+        if (resolvedName != null) {
+            val safeKey = sanitizeCacheKey(resolvedName)
+            val cacheDir = File(context.filesDir, SOURCE_CACHE_DIR)
+            runCatching { File(cacheDir, "$safeKey.json").delete() }
+            runCatching { File(cacheDir, "$safeKey.jpg").delete() }
+            runCatching { File(File(context.filesDir, HISTORY_DIR), "$safeKey.json").delete() }
+        }
+        if (deleteUnusedBlob && !cleanBlobId.isNullOrBlank()) {
+            val cacheDir = File(context.filesDir, SOURCE_CACHE_DIR)
+            val stillReferenced = cacheDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+                ?.any { metaFile ->
+                    runCatching {
+                        JSONObject(metaFile.readText()).optString("cleanBlobId") == cleanBlobId
+                    }.getOrDefault(false)
+                } == true
+            if (!stillReferenced) {
+                runCatching {
+                    File(File(cacheDir, SOURCE_BLOBS_SUBDIR), "$cleanBlobId.jpg").delete()
+                }
+            }
+        }
+        return mediaDeleted
+    }
+
     private fun parseExifDateTime(raw: String?): Long? {
         return PhotoMetadataEngine.parseExifTimestampMillis(raw)
     }
@@ -2118,7 +2222,7 @@ object PhotoStorageManager {
         )
     }
 
-    private fun persistCleanSourceBackup(
+    private fun persistCleanSourceBackupWithId(
         context: Context,
         displayName: String,
         cleanSourceBitmap: Bitmap,
@@ -2130,13 +2234,13 @@ object PhotoStorageManager {
         existingCleanBlobId: String? = null,
         originalSourceExif: SourceExifSnapshot? = null,
         originalCaptureGps: GpsSnapshot? = null
-    ): Boolean {
+    ): String? {
         return runCatching {
-            if (cleanSourceBitmap.isRecycled) return@runCatching false
+            if (cleanSourceBitmap.isRecycled) return@runCatching null
             val dir = File(context.filesDir, SOURCE_CACHE_DIR)
-            if (!dir.exists() && !dir.mkdirs() && !dir.exists()) return@runCatching false
+            if (!dir.exists() && !dir.mkdirs() && !dir.exists()) return@runCatching null
             val blobsDir = File(dir, SOURCE_BLOBS_SUBDIR)
-            if (!blobsDir.exists() && !blobsDir.mkdirs() && !blobsDir.exists()) return@runCatching false
+            if (!blobsDir.exists() && !blobsDir.mkdirs() && !blobsDir.exists()) return@runCatching null
 
             val existingValidBlobId = existingCleanBlobId
                 ?.takeIf { it.isNotBlank() && File(blobsDir, "$it.jpg").let { f -> f.exists() && f.length() > 0L } }
@@ -2152,7 +2256,7 @@ object PhotoStorageManager {
                 }
                 if (!compressed || !tmpBlob.exists() || tmpBlob.length() <= 0L) {
                     tmpBlob.delete()
-                    return@runCatching false
+                    return@runCatching null
                 }
                 applyCleanOriginalExifToFile(
                     filePath = tmpBlob.absolutePath,
@@ -2165,7 +2269,7 @@ object PhotoStorageManager {
                     tmpBlob.delete()
                 }
                 if (!blobFile.exists() || blobFile.length() <= 0L) {
-                    return@runCatching false
+                    return@runCatching null
                 }
                 newId
             }
@@ -2223,8 +2327,8 @@ object PhotoStorageManager {
                     }
                 }
             }
-            true
-        }.getOrElse { false }
+            resolvedBlobId
+        }.getOrNull()
     }
 
     private fun configToJson(config: WatermarkConfig): JSONObject {

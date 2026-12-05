@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GpsCamByShamail.Splash" parent="Theme.GpsCamByShamail">
+        <item name="android:windowBackground">@color/navy_deep</item>
+        <item name="android:statusBarColor">@color/navy_deep</item>
+        <item name="android:navigationBarColor">@color/navy_deep</item>
+        <item name="android:windowSplashScreenBackground">@color/navy_deep</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground_art</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/navy_deep</item>
+    </style>
+</resources>
