@@ -1038,7 +1038,7 @@ object PhotoStorageManager {
             val actualFileName = queryMediaStoreDisplayName(context, savedUri)?.takeIf { it.isNotBlank() } ?: fileName
             resolvedOutputName = actualFileName
             if (editable.hasCleanOriginal) {
-                persistCleanSourceBackup(
+                val savedBlobId = persistCleanSourceBackupWithId(
                     context = context,
                     displayName = actualFileName,
                     cleanSourceBitmap = editable.sourceBitmap,
@@ -1048,8 +1048,12 @@ object PhotoStorageManager {
                     originalCaptureMillis = editable.originalCaptureMillis,
                     weather = resolvedWeather,
                     existingCleanBlobId = editable.cleanBlobId,
-                    originalSourceExif = editable.sourceExif
+                    originalSourceExif = editable.sourceExif,
+                    originalCaptureGps = originalGps
                 )
+                if (savedBlobId == null) {
+                    Log.w("ShamailMeta", "Clean original backup could not be persisted for $actualFileName")
+                }
             }
 
             val historyEntries = mutableListOf<PhotoEditHistoryEntry>()

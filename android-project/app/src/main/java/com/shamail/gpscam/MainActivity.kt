@@ -570,8 +570,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun formatCoordsForHud(gps: GpsSnapshot): String {
+        if (!gps.latitude.isFinite() || !gps.longitude.isFinite()) {
+            return "--, --"
+        }
         return when (watermarkConfig.coordFormat) {
-            CoordFormat.DMS -> "${PhotoMetadataEngine.toDms(gps.latitude, true)}  ${PhotoMetadataEngine.toDms(gps.longitude, false)}"
+            CoordFormat.DMS -> "${WatermarkConfig.toDms(gps.latitude, true)}  ${WatermarkConfig.toDms(gps.longitude, false)}"
             CoordFormat.DECIMAL -> String.format(Locale.US, "%.6f°, %.6f°", gps.latitude, gps.longitude)
         }
     }

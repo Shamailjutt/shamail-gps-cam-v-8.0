@@ -5,6 +5,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.round
 
 enum class TimestampMode {
     AUTO_DEVICE,
@@ -165,6 +166,21 @@ data class WatermarkConfig(
 ) {
     companion object {
         const val DEFAULT_PREMIUM_BOTTOM_MESSAGE = "Note : Captured by GPS Cam by Shamail"
+
+        fun toDms(coord: Double, isLatitude: Boolean): String {
+            if (!coord.isFinite()) return "--"
+            val hemisphere = if (isLatitude) {
+                if (coord >= 0.0) "N" else "S"
+            } else {
+                if (coord >= 0.0) "E" else "W"
+            }
+            val totalTenths = round(abs(coord) * 36000.0).toLong()
+            val degrees = (totalTenths / 36000L).toInt()
+            val remTenthsAfterDeg = totalTenths % 36000L
+            val minutes = (remTenthsAfterDeg / 600L).toInt()
+            val seconds = (remTenthsAfterDeg % 600L) / 10.0
+            return String.format(Locale.US, "%d°%02d'%04.1f\"%s", degrees, minutes, seconds, hemisphere)
+        }
     }
 
     fun resolveTimestampMillis(gps: GpsSnapshot, nowMillis: Long = System.currentTimeMillis()): Long {
@@ -209,20 +225,6 @@ data class WatermarkConfig(
                 "Lat $latDms, Lon $lonDms"
             }
         }
-    }
-
-    private fun toDms(coord: Double, isLatitude: Boolean): String {
-        val hemisphere = if (isLatitude) {
-            if (coord >= 0) "N" else "S"
-        } else {
-            if (coord >= 0) "E" else "W"
-        }
-        val absolute = abs(coord)
-        val degrees = absolute.toInt()
-        val minutesFull = (absolute - degrees) * 60.0
-        val minutes = minutesFull.toInt()
-        val seconds = (minutesFull - minutes) * 60.0
-        return String.format(Locale.US, "%d°%02d'%04.1f\"%s", degrees, minutes, seconds, hemisphere)
     }
 }
 
