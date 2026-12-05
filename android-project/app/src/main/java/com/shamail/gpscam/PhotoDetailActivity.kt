@@ -810,12 +810,10 @@ class PhotoDetailActivity : AppCompatActivity() {
                 gps = editedGps,
                 logoBitmap = logoBmp,
                 captureMillis = normalizedMillis,
-                forceOpaqueBackground = false,
-                replaceExistingWatermark = !ctx.hasCleanOriginal,
-                oldGpsForRemoval = ctx.gps,
+                forceOpaqueBackground = !ctx.hasCleanOriginal,
+                replaceExistingWatermark = false,
                 mapThumbnailBitmap = mapThumb,
-                weather = resolvedWeather,
-                oldWeatherForRemoval = ctx.weather
+                weather = resolvedWeather
             )
             val formattedStamp = previewCfg.formatTimestamp(editedGps, normalizedMillis)
             val locationLabel = if (editedGps.hasFix) editedGps.buildLocationHeadline() else "Location"

@@ -214,25 +214,16 @@ object WatermarkRenderer {
         gps: GpsSnapshot,
         logoBitmap: Bitmap?,
         captureMillis: Long = System.currentTimeMillis(),
-        @Suppress("UNUSED_PARAMETER") forceOpaqueBackground: Boolean = false,
-        replaceExistingWatermark: Boolean = false,
-        oldGpsForRemoval: GpsSnapshot? = null,
+        forceOpaqueBackground: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") replaceExistingWatermark: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") oldGpsForRemoval: GpsSnapshot? = null,
         mapThumbnailBitmap: Bitmap? = null,
         weather: WeatherSnapshot? = null,
-        oldWeatherForRemoval: WeatherSnapshot? = null
+        @Suppress("UNUSED_PARAMETER") oldWeatherForRemoval: WeatherSnapshot? = null
     ): Bitmap {
         val output = source.copy(Bitmap.Config.ARGB_8888, true)
         if (!config.showWatermark) {
             return output
-        }
-        if (replaceExistingWatermark) {
-            patchExistingWatermarkArea(
-                target = output,
-                config = config,
-                oldGps = oldGpsForRemoval ?: gps,
-                nowMillis = captureMillis,
-                oldWeather = oldWeatherForRemoval ?: weather
-            )
         }
         val canvas = Canvas(output)
         drawWatermarkOverlay(
@@ -244,7 +235,7 @@ object WatermarkRenderer {
             logoBitmap = logoBitmap,
             nowMillis = captureMillis,
             anchorToBottom = true,
-            forceOpaqueBackground = false,
+            forceOpaqueBackground = forceOpaqueBackground,
             mapThumbnailBitmap = mapThumbnailBitmap,
             weather = weather
         )
@@ -253,20 +244,11 @@ object WatermarkRenderer {
 
     fun prepareCleanBaseForReWatermark(
         source: Bitmap,
-        config: WatermarkConfig,
-        oldGps: GpsSnapshot,
-        captureMillis: Long = System.currentTimeMillis()
+        @Suppress("UNUSED_PARAMETER") config: WatermarkConfig,
+        @Suppress("UNUSED_PARAMETER") oldGps: GpsSnapshot,
+        @Suppress("UNUSED_PARAMETER") captureMillis: Long = System.currentTimeMillis()
     ): Bitmap {
-        val cleanBase = source.copy(Bitmap.Config.ARGB_8888, true)
-        if (config.showWatermark) {
-            patchExistingWatermarkArea(
-                target = cleanBase,
-                config = config,
-                oldGps = oldGps,
-                nowMillis = captureMillis
-            )
-        }
-        return cleanBase
+        return source.copy(Bitmap.Config.ARGB_8888, true)
     }
 
     data class VideoWatermarkStrip(
@@ -449,7 +431,7 @@ object WatermarkRenderer {
         logoBitmap: Bitmap?,
         nowMillis: Long = System.currentTimeMillis(),
         anchorToBottom: Boolean = true,
-        @Suppress("UNUSED_PARAMETER") forceOpaqueBackground: Boolean = false,
+        forceOpaqueBackground: Boolean = false,
         mapThumbnailBitmap: Bitmap? = null,
         weather: WeatherSnapshot? = null
     ): Float {
@@ -473,7 +455,8 @@ object WatermarkRenderer {
                 measured = measured,
                 config = config,
                 gps = gps,
-                mapThumbnailBitmap = mapThumbnailBitmap
+                mapThumbnailBitmap = mapThumbnailBitmap,
+                forceOpaqueBackground = forceOpaqueBackground
             )
             return measured.totalVisualHeight
         }
@@ -495,7 +478,8 @@ object WatermarkRenderer {
                 measured = measured,
                 config = config,
                 gps = gps,
-                mapThumbnailBitmap = mapThumbnailBitmap
+                mapThumbnailBitmap = mapThumbnailBitmap,
+                forceOpaqueBackground = forceOpaqueBackground
             )
             return measured.totalVisualHeight
         }
@@ -520,8 +504,13 @@ object WatermarkRenderer {
         val padTop = measured.padTop
         val cornerRadius = bounds.cornerRadius
 
-        // Always use the user's configured semi-transparent charcoal opacity (never solid/opaque 248)
-        val alphaInt = ((config.watermarkOpacity.coerceIn(30, 95) / 100f) * 255f).toInt()
+        // Use user's configured semi-transparent charcoal opacity on clean sources,
+        // or clean solid dark card fill (strictly inside cardRect) when overwriting baked text.
+        val alphaInt = if (forceOpaqueBackground) {
+            246
+        } else {
+            ((config.watermarkOpacity.coerceIn(30, 95) / 100f) * 255f).toInt()
+        }
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(alphaInt, 20, 22, 24)
             style = Paint.Style.FILL
@@ -1064,16 +1053,26 @@ object WatermarkRenderer {
         measured: MeasuredGpsMapCameraLayout,
         config: WatermarkConfig,
         gps: GpsSnapshot,
-        mapThumbnailBitmap: Bitmap?
+        mapThumbnailBitmap: Bitmap?,
+        forceOpaqueBackground: Boolean = false
     ) {
         val unit = measured.unit
-        val alphaInt = ((config.watermarkOpacity.coerceIn(30, 95) / 100f) * 255f).toInt()
+        val alphaInt = if (forceOpaqueBackground) {
+            246
+        } else {
+            ((config.watermarkOpacity.coerceIn(30, 95) / 100f) * 255f).toInt()
+        }
         val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(alphaInt, 10, 10, 12)
             style = Paint.Style.FILL
         }
         val tabFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb((alphaInt * 0.92f).toInt().coerceIn(60, 240), 26, 26, 28)
+            color = Color.argb(
+                if (forceOpaqueBackground) 246 else (alphaInt * 0.92f).toInt().coerceIn(60, 240),
+                26,
+                26,
+                28
+            )
             style = Paint.Style.FILL
         }
 
@@ -1420,307 +1419,6 @@ object WatermarkRenderer {
             style = Paint.Style.FILL
         }
         canvas.drawCircle(cx, cy, r * 0.36f, innerDotPaint)
-    }
-
-    /**
-     * Reconstructs the area previously occupied by a baked-in watermark card & upper-right circular logo
-     * from clean surrounding pixels so a newly rendered semi-transparent watermark keeps its natural
-     * transparency without double-darkening or ghosting old text underneath.
-     */
-    private fun patchExistingWatermarkArea(
-        target: Bitmap,
-        config: WatermarkConfig,
-        oldGps: GpsSnapshot,
-        nowMillis: Long,
-        oldWeather: WeatherSnapshot? = null
-    ) {
-        val w = target.width
-        val h = target.height
-        if (w < 64 || h < 64) return
-
-        val oldCardRect: RectF
-        val oldLogoRect: RectF?
-        val oldCornerRadius: Float
-        val unit: Float
-        val outerMargin: Float
-
-        if (config.watermarkStyle == WatermarkStyle.GPS_CAM_PREMIUM) {
-            val oldMeasured = GpsCamPremiumRenderer.measure(
-                containerWidth = w.toFloat(),
-                containerHeight = h.toFloat(),
-                config = config,
-                gps = oldGps,
-                weather = oldWeather,
-                nowMillis = nowMillis,
-                anchorToBottom = true
-            )
-            oldCardRect = RectF(oldMeasured.cardRect)
-            oldLogoRect = null
-            oldCornerRadius = oldMeasured.cornerRadius
-            unit = oldMeasured.unit
-            outerMargin = oldMeasured.outerMargin
-        } else if (config.watermarkStyle == WatermarkStyle.GPS_MAP_CAMERA) {
-            val oldMeasured = measureGpsMapCameraLayout(
-                containerWidth = w.toFloat(),
-                containerHeight = h.toFloat(),
-                config = config,
-                gps = oldGps,
-                nowMillis = nowMillis,
-                anchorToBottom = true
-            )
-            oldCardRect = RectF(oldMeasured.mapRect).apply {
-                union(oldMeasured.infoCardRect)
-                union(oldMeasured.headerTabRect)
-            }
-            oldLogoRect = null
-            oldCornerRadius = oldMeasured.cornerRadius
-            unit = oldMeasured.unit
-            outerMargin = oldMeasured.outerMargin
-        } else {
-            val oldMeasured = measureOverlayLayout(
-                containerWidth = w.toFloat(),
-                containerHeight = h.toFloat(),
-                config = config,
-                gps = oldGps,
-                nowMillis = nowMillis,
-                anchorToBottom = true
-            )
-            val oldBounds = oldMeasured.bounds
-            oldCardRect = oldBounds.cardRect
-            oldLogoRect = oldBounds.logoRect
-            oldCornerRadius = oldBounds.cornerRadius
-            unit = oldBounds.unit
-            outerMargin = oldBounds.outerMargin
-        }
-
-        val cardLeft = oldCardRect.left
-        val cardRight = oldCardRect.right
-        val cardBottom = oldCardRect.bottom
-
-        // Use pixel luminance detection when the baked card's top border sits higher than oldGps estimate
-        val detectedCardTop = detectBakedCardTop(
-            bitmap = target,
-            cardRect = oldCardRect,
-            logoRect = oldLogoRect,
-            unit = unit,
-            outerMargin = outerMargin
-        )
-
-        val effectiveCardTop = minOf(oldCardRect.top, detectedCardTop)
-        val pad = (3f * unit).coerceAtLeast(3f)
-
-        val patchCard = RectF(
-            (cardLeft - pad).coerceAtLeast(0f),
-            (effectiveCardTop - pad).coerceAtLeast(0f),
-            (cardRight + pad).coerceAtMost(w.toFloat()),
-            (cardBottom + pad).coerceAtMost(h.toFloat())
-        )
-        if (patchCard.width() < 8f || patchCard.height() < 8f) return
-
-        val effectiveLogoRect = oldLogoRect?.let { lr ->
-            val shiftY = effectiveCardTop - oldCardRect.top
-            val shiftedTop = lr.top + shiftY
-            val unionTop = minOf(lr.top, shiftedTop)
-            val unionBottom = maxOf(lr.bottom, shiftedTop + lr.height())
-            RectF(
-                (lr.left - pad).coerceAtLeast(0f),
-                (unionTop - pad).coerceAtLeast(0f),
-                (lr.right + pad).coerceAtMost(w.toFloat()),
-                (unionBottom + pad).coerceAtMost(h.toFloat())
-            )
-        }
-
-        val patchUnion = RectF(patchCard).apply {
-            if (effectiveLogoRect != null) union(effectiveLogoRect)
-        }
-
-        val sampleOffset = (6f * unit).coerceIn(4f, 18f)
-        val topSamples = IntArray(32) { i ->
-            val u = i / 31f
-            val sx = (patchCard.left + u * patchCard.width()).toInt().coerceIn(0, w - 1)
-            val hitsLogo = effectiveLogoRect != null &&
-                sx >= (effectiveLogoRect.left - 3f).toInt() &&
-                sx <= (effectiveLogoRect.right + 3f).toInt()
-            val refTop = if (hitsLogo && effectiveLogoRect != null) effectiveLogoRect.top else patchCard.top
-            val sy = (refTop - sampleOffset).toInt().coerceIn(0, h - 1)
-            sampleLocalAverageColor(target, sx, sy, w, h)
-        }
-
-        val botSamples = IntArray(32) { i ->
-            val u = i / 31f
-            val sx = (patchCard.left + u * patchCard.width()).toInt().coerceIn(0, w - 1)
-            val sy = (patchCard.bottom + sampleOffset).toInt().coerceIn(0, h - 1)
-            sampleLocalAverageColor(target, sx, sy, w, h)
-        }
-
-        val leftSamples = IntArray(12) { i ->
-            val v = i / 11f
-            val sy = (patchCard.top + v * patchCard.height()).toInt().coerceIn(0, h - 1)
-            val sx = (patchCard.left - sampleOffset).toInt().coerceIn(0, w - 1)
-            sampleLocalAverageColor(target, sx, sy, w, h)
-        }
-
-        val rightSamples = IntArray(12) { i ->
-            val v = i / 11f
-            val sy = (patchCard.top + v * patchCard.height()).toInt().coerceIn(0, h - 1)
-            val sx = (patchCard.right + sampleOffset).toInt().coerceIn(0, w - 1)
-            sampleLocalAverageColor(target, sx, sy, w, h)
-        }
-
-        val gridW = 160
-        val gridH = 64
-        val gridPixels = IntArray(gridW * gridH)
-        val topMax = topSamples.size - 1
-        val botMax = botSamples.size - 1
-        val sideMax = leftSamples.size - 1
-
-        for (gy in 0 until gridH) {
-            val v = gy.toFloat() / (gridH - 1)
-            val wyTop = 1f / ((v + 0.03f) * (v + 0.03f))
-            val wyBot = 1f / ((1f - v + 0.03f) * (1f - v + 0.03f))
-            val leftCol = interpolateSampleArray(leftSamples, v * sideMax)
-            val rightCol = interpolateSampleArray(rightSamples, v * sideMax)
-
-            for (gx in 0 until gridW) {
-                val u = gx.toFloat() / (gridW - 1)
-                val wxLeft = 1f / ((u + 0.03f) * (u + 0.03f))
-                val wxRight = 1f / ((1f - u + 0.03f) * (1f - u + 0.03f))
-
-                val topCol = interpolateSampleArray(topSamples, u * topMax)
-                val botCol = interpolateSampleArray(botSamples, u * botMax)
-
-                val wSum = wyTop + wyBot + wxLeft + wxRight
-                val r = (Color.red(topCol) * wyTop +
-                    Color.red(botCol) * wyBot +
-                    Color.red(leftCol) * wxLeft +
-                    Color.red(rightCol) * wxRight) / wSum
-                val g = (Color.green(topCol) * wyTop +
-                    Color.green(botCol) * wyBot +
-                    Color.green(leftCol) * wxLeft +
-                    Color.green(rightCol) * wxRight) / wSum
-                val b = (Color.blue(topCol) * wyTop +
-                    Color.blue(botCol) * wyBot +
-                    Color.blue(leftCol) * wxLeft +
-                    Color.blue(rightCol) * wxRight) / wSum
-
-                gridPixels[gy * gridW + gx] = Color.argb(
-                    255,
-                    r.toInt().coerceIn(0, 255),
-                    g.toInt().coerceIn(0, 255),
-                    b.toInt().coerceIn(0, 255)
-                )
-            }
-        }
-
-        val patchBitmap = Bitmap.createBitmap(gridW, gridH, Bitmap.Config.ARGB_8888)
-        patchBitmap.setPixels(gridPixels, 0, gridW, 0, 0, gridW, gridH)
-
-        val clipPath = Path().apply {
-            val radius = oldCornerRadius + pad
-            addRoundRect(patchCard, radius, radius, Path.Direction.CW)
-            if (effectiveLogoRect != null) {
-                addCircle(
-                    effectiveLogoRect.centerX(),
-                    effectiveLogoRect.centerY(),
-                    effectiveLogoRect.width() / 2f,
-                    Path.Direction.CW
-                )
-            }
-        }
-
-        val canvas = Canvas(target)
-        canvas.save()
-        canvas.clipPath(clipPath)
-        val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(patchBitmap, null, patchUnion, drawPaint)
-        canvas.restore()
-        patchBitmap.recycle()
-    }
-
-    private fun detectBakedCardTop(
-        bitmap: Bitmap,
-        cardRect: RectF,
-        logoRect: RectF?,
-        unit: Float,
-        outerMargin: Float
-    ): Float {
-        val w = bitmap.width
-        val h = bitmap.height
-        val xStart = (cardRect.left + 20f * unit).toInt().coerceIn(0, w - 1)
-        val xRightLimit = logoRect?.left ?: (cardRect.right - 20f * unit)
-        val xEnd = (xRightLimit - 12f * unit).toInt().coerceIn(xStart + 10, w - 1)
-        if (xEnd <= xStart + 10) return cardRect.top
-
-        val sampleYInside = (cardRect.bottom - 20f * unit).toInt().coerceIn(0, h - 1)
-        val insideLum = rowLowPercentileLum(bitmap, xStart, xEnd, sampleYInside)
-        val aboveExpectedY = (cardRect.top - 8f * unit).toInt().coerceIn(0, h - 1)
-        val lumAboveExpected = rowLowPercentileLum(bitmap, xStart, xEnd, aboveExpectedY)
-
-        // Only search higher if pixels just above the estimated top still appear darkened like the card interior
-        if (lumAboveExpected > insideLum + 18f || insideLum > 85f) {
-            return cardRect.top
-        }
-
-        val minAllowedTop = (cardRect.bottom - h * 0.45f).coerceAtLeast(outerMargin + 20f * unit).toInt()
-        var y = aboveExpectedY
-        while (y > minAllowedTop + 8) {
-            val lumAt = rowLowPercentileLum(bitmap, xStart, xEnd, y)
-            val lumHigher = rowLowPercentileLum(bitmap, xStart, xEnd, (y - 6).coerceAtLeast(0))
-            if (lumHigher - lumAt >= 18f && lumHigher > insideLum + 18f) {
-                return y.toFloat()
-            }
-            if (lumAt > insideLum + 26f) {
-                return (y + 2).toFloat()
-            }
-            y -= 2
-        }
-        return cardRect.top
-    }
-
-    private fun rowLowPercentileLum(bitmap: Bitmap, xStart: Int, xEnd: Int, y: Int): Float {
-        val count = 20
-        val lums = FloatArray(count)
-        val span = (xEnd - xStart).coerceAtLeast(1)
-        for (i in 0 until count) {
-            val x = (xStart + (span * i) / (count - 1)).coerceIn(0, bitmap.width - 1)
-            val c = bitmap.getPixel(x, y.coerceIn(0, bitmap.height - 1))
-            lums[i] = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c))
-        }
-        lums.sort()
-        return lums[count / 4]
-    }
-
-    private fun sampleLocalAverageColor(bitmap: Bitmap, cx: Int, cy: Int, w: Int, h: Int): Int {
-        var rSum = 0
-        var gSum = 0
-        var bSum = 0
-        var count = 0
-        for (dy in -2..2 step 2) {
-            val py = (cy + dy).coerceIn(0, h - 1)
-            for (dx in -2..2 step 2) {
-                val px = (cx + dx).coerceIn(0, w - 1)
-                val c = bitmap.getPixel(px, py)
-                rSum += Color.red(c)
-                gSum += Color.green(c)
-                bSum += Color.blue(c)
-                count++
-            }
-        }
-        return Color.rgb(rSum / count, gSum / count, bSum / count)
-    }
-
-    private fun interpolateSampleArray(samples: IntArray, idxFloat: Float): Int {
-        val maxIdx = samples.size - 1
-        val clamped = idxFloat.coerceIn(0f, maxIdx.toFloat())
-        val i0 = clamped.toInt().coerceIn(0, maxIdx)
-        val i1 = (i0 + 1).coerceIn(0, maxIdx)
-        val t = clamped - i0
-        val c0 = samples[i0]
-        val c1 = samples[i1]
-        val r = (Color.red(c0) * (1f - t) + Color.red(c1) * t).toInt().coerceIn(0, 255)
-        val g = (Color.green(c0) * (1f - t) + Color.green(c1) * t).toInt().coerceIn(0, 255)
-        val b = (Color.blue(c0) * (1f - t) + Color.blue(c1) * t).toInt().coerceIn(0, 255)
-        return Color.rgb(r, g, b)
     }
 
     private fun drawUpperRightCircularLogo(

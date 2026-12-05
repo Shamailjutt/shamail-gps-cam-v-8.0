@@ -70,6 +70,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
     private var selectedSourceUri: Uri? = null
     private var selectedIsVideo: Boolean = false
     private var selectedDisplayName: String? = null
+    private var selectedHasCleanOriginal: Boolean = false
     private var sourceExifSnapshot: SourceExifSnapshot? = null
     private var previewBaseBitmap: Bitmap? = null
     private var currentRenderedPreview: Bitmap? = null
@@ -288,6 +289,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     selectedIsVideo = true
                     selectedDisplayName = dispName
+                    selectedHasCleanOriginal = vidCtx?.hasCleanOriginal == true
                     hasUserChangedLocationInEditor = false
                     workingWeather = null
                     hasReliableTimestamp = (vidCtx != null || vidMeta?.creationTimeMillis != null || workingConfig.timestampMode == TimestampMode.MANUAL)
@@ -334,7 +336,18 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 }
             } else {
                 val exifSnap = PhotoStorageManager.readSourcePhotoExif(this@GalleryGpsEditorActivity, uri)
-                val resolvedOrigLoc = if (exifSnap.latitude != null && exifSnap.longitude != null) {
+                val cachedCleanCtx = dispName?.let { name ->
+                    if (name.startsWith("SHAMAIL_GPS_", ignoreCase = true)) {
+                        PhotoStorageManager.loadCachedCleanOriginalContext(
+                            context = this@GalleryGpsEditorActivity,
+                            displayName = name,
+                            fallbackConfig = workingConfig,
+                            preset = ResolutionPreset.FHD,
+                            sourceExif = exifSnap
+                        )
+                    } else null
+                }
+                val resolvedOrigLoc = if (cachedCleanCtx == null && exifSnap.latitude != null && exifSnap.longitude != null) {
                     runCatching {
                         LocationInputResolver.reverseGeocodeToResult(
                             this@GalleryGpsEditorActivity,
@@ -343,7 +356,7 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                         )
                     }.getOrNull()
                 } else null
-                val decoded = PhotoStorageManager.decodeGalleryUriBitmap(
+                val decoded = cachedCleanCtx?.sourceBitmap ?: PhotoStorageManager.decodeGalleryUriBitmap(
                     context = this@GalleryGpsEditorActivity,
                     sourceUri = uri,
                     preset = ResolutionPreset.FHD
@@ -351,17 +364,22 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 withContext(Dispatchers.Main) {
                     selectedIsVideo = false
                     selectedDisplayName = dispName
+                    selectedHasCleanOriginal = cachedCleanCtx != null
                     sourceExifSnapshot = exifSnap
-                    workingWeather = null
-                    hasReliableTimestamp = (exifSnap.dateTimeMillis != null || workingConfig.timestampMode == TimestampMode.MANUAL)
-                    if (exifSnap.dateTimeMillis != null) {
+                    workingWeather = cachedCleanCtx?.weather
+                    val effectiveOrigMillis = exifSnap.dateTimeMillis ?: cachedCleanCtx?.originalDisplayMillis
+                    hasReliableTimestamp = (effectiveOrigMillis != null || workingConfig.timestampMode == TimestampMode.MANUAL)
+                    if (effectiveOrigMillis != null) {
                         workingConfig = workingConfig.copy(
                             timestampMode = TimestampMode.MANUAL,
-                            manualTimestampMillis = exifSnap.dateTimeMillis
+                            manualTimestampMillis = effectiveOrigMillis
                         )
                         updateTimestampReadout()
                     }
-                    if (exifSnap.latitude != null && exifSnap.longitude != null) {
+                    if (cachedCleanCtx != null && cachedCleanCtx.gps.hasFix) {
+                        workingGps = cachedCleanCtx.gps
+                        populateLocationInputsFromGps()
+                    } else if (exifSnap.latitude != null && exifSnap.longitude != null) {
                         workingGps = GpsSnapshot(
                             hasFix = true,
                             latitude = exifSnap.latitude,
@@ -1021,8 +1039,11 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
         val targetMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             cfgSnap.resolveTimestampMillis(gpsSnap, nowMs)
         )
-        val shouldReplace = selectedIsVideo &&
+        val shouldReplaceVideo = selectedIsVideo &&
             (selectedDisplayName?.startsWith("SHAMAIL_VID_", ignoreCase = true) == true)
+        val forceOpaquePhotoBg = !selectedIsVideo &&
+            (selectedDisplayName?.startsWith("SHAMAIL_GPS_", ignoreCase = true) == true) &&
+            !selectedHasCleanOriginal
 
         if (selectedIsVideo && binding.vvGalleryVideo.isPlaying) {
             binding.vvGalleryVideo.pause()
@@ -1051,8 +1072,8 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                 gps = gpsSnap,
                 logoBitmap = logoSnap,
                 captureMillis = nowMs,
-                forceOpaqueBackground = false,
-                replaceExistingWatermark = shouldReplace,
+                forceOpaqueBackground = forceOpaquePhotoBg,
+                replaceExistingWatermark = shouldReplaceVideo,
                 oldGpsForRemoval = gpsSnap,
                 mapThumbnailBitmap = mapThumb,
                 weather = resolvedWeather,
@@ -1199,9 +1220,22 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
         }
         val hasCustomOverrides = origExif == null || coordMoved || timeChanged || exportGps.locationSource != LocationSource.LIVE_GPS
 
+        val isShamailPhoto = selectedDisplayName?.startsWith("SHAMAIL_GPS_", ignoreCase = true) == true
+        val forceOpaquePhotoBg = isShamailPhoto && !selectedHasCleanOriginal
+        val persistClean = !isShamailPhoto || selectedHasCleanOriginal
+
         lifecycleScope.launch(Dispatchers.IO) {
             val exportWeather = resolveGalleryWeather(exportCfg, exportGps, displayedMillis)
-            val fullResBitmap = PhotoStorageManager.decodeGalleryUriBitmap(
+            val fullResCleanCtx = if (selectedHasCleanOriginal && !selectedDisplayName.isNullOrBlank()) {
+                PhotoStorageManager.loadCachedCleanOriginalContext(
+                    context = this@GalleryGpsEditorActivity,
+                    displayName = selectedDisplayName!!,
+                    fallbackConfig = exportCfg,
+                    preset = ResolutionPreset.MAX,
+                    sourceExif = origExif ?: SourceExifSnapshot(null, null, null)
+                )
+            } else null
+            val fullResBitmap = fullResCleanCtx?.sourceBitmap ?: PhotoStorageManager.decodeGalleryUriBitmap(
                 context = this@GalleryGpsEditorActivity,
                 sourceUri = sourceUri,
                 preset = exportCfg.resolutionPreset
@@ -1213,10 +1247,13 @@ class GalleryGpsEditorActivity : AppCompatActivity() {
                     config = exportCfg,
                     gps = exportGps,
                     captureDeviceMillis = exportMillis,
-                    isGalleryImport = true,
+                    isGalleryImport = !selectedHasCleanOriginal,
                     hasCustomOverrides = hasCustomOverrides,
                     originalSourceExif = origExif,
-                    weatherSnapshot = exportWeather
+                    sourceDisplayName = selectedDisplayName,
+                    weatherSnapshot = exportWeather,
+                    forceOpaqueBackground = forceOpaquePhotoBg,
+                    persistCleanSource = persistClean
                 )
                 fullResBitmap.recycle()
                 uri

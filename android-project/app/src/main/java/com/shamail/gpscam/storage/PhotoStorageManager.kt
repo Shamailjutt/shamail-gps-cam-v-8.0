@@ -325,7 +325,9 @@ object PhotoStorageManager {
         originalCaptureGps: GpsSnapshot? = null,
         originalSourceExif: SourceExifSnapshot? = null,
         sourceDisplayName: String? = null,
-        weatherSnapshot: WeatherSnapshot? = null
+        weatherSnapshot: WeatherSnapshot? = null,
+        forceOpaqueBackground: Boolean = false,
+        persistCleanSource: Boolean = true
     ): Uri? {
         val displayedMillis = PhotoMetadataEngine.normalizeToSecondMillis(
             config.resolveTimestampMillis(gps, captureDeviceMillis)
@@ -371,6 +373,7 @@ object PhotoStorageManager {
             gps = gps,
             logoBitmap = logoBitmap,
             captureMillis = displayedMillis,
+            forceOpaqueBackground = forceOpaqueBackground,
             mapThumbnailBitmap = mapThumb,
             weather = resolvedWeather
         )
@@ -440,16 +443,18 @@ object PhotoStorageManager {
         )
 
         if (savedUri != null) {
-            persistCleanSourceBackup(
-                context = context,
-                displayName = fileName,
-                cleanSourceBitmap = sourceBitmap,
-                config = config,
-                gps = gps,
-                displayMillis = displayedMillis,
-                originalCaptureMillis = effectiveOriginalMillis,
-                weather = resolvedWeather
-            )
+            if (persistCleanSource) {
+                persistCleanSourceBackup(
+                    context = context,
+                    displayName = fileName,
+                    cleanSourceBitmap = sourceBitmap,
+                    config = config,
+                    gps = gps,
+                    displayMillis = displayedMillis,
+                    originalCaptureMillis = effectiveOriginalMillis,
+                    weather = resolvedWeather
+                )
+            }
 
             val historyEntries = mutableListOf<PhotoEditHistoryEntry>()
             val existingSourceRecord = sourceDisplayName?.let { loadHistoryRecordByName(context, it) }
@@ -514,6 +519,56 @@ object PhotoStorageManager {
         return savedUri
     }
 
+    fun loadCachedCleanOriginalContext(
+        context: Context,
+        displayName: String,
+        fallbackConfig: WatermarkConfig,
+        preset: ResolutionPreset = ResolutionPreset.MAX,
+        sourceExif: SourceExifSnapshot = SourceExifSnapshot(null, null, null)
+    ): EditablePhotoContext? {
+        val safeKey = sanitizeCacheKey(displayName)
+        val cacheDir = File(context.filesDir, SOURCE_CACHE_DIR)
+        val cleanImgFile = File(cacheDir, "$safeKey.jpg")
+        val cleanMetaFile = File(cacheDir, "$safeKey.json")
+        if (!cleanImgFile.exists() || !cleanMetaFile.exists()) return null
+
+        val cachedBitmap = decodeAndOrientTempCapture(
+            tempFile = cleanImgFile,
+            isFrontCamera = false,
+            preset = preset
+        ) ?: return null
+        val parsedMeta = runCatching { JSONObject(cleanMetaFile.readText()) }.getOrNull()
+        if (parsedMeta == null) {
+            if (!cachedBitmap.isRecycled) cachedBitmap.recycle()
+            return null
+        }
+
+        val existingRecord = loadHistoryRecordByName(context, displayName)
+        val gps = jsonToGps(parsedMeta.optJSONObject("gps"))
+        val cfg = jsonToConfig(parsedMeta.optJSONObject("config"), fallbackConfig)
+        val storedWeather = parsedMeta.optJSONObject("weather")?.let {
+            OpenMeteoWeatherProvider.jsonToWeather(it)
+        }
+        val storedDisplayMillis = parsedMeta.optLong("displayMillis", System.currentTimeMillis())
+        val storedCaptureMillis = parsedMeta.optLong(
+            "originalCaptureMillis",
+            existingRecord?.originalCaptureMillis ?: sourceExif.dateTimeMillis ?: storedDisplayMillis
+        )
+        return EditablePhotoContext(
+            sourceBitmap = cachedBitmap,
+            gps = gps,
+            config = cfg,
+            originalDisplayMillis = storedDisplayMillis,
+            originalCaptureMillis = storedCaptureMillis,
+            originalSourceName = displayName,
+            hasCleanOriginal = true,
+            sourceExif = sourceExif,
+            cameraMake = sourceExif.make,
+            cameraModel = sourceExif.model,
+            weather = storedWeather
+        )
+    }
+
     fun loadEditablePhotoContext(
         context: Context,
         photoUri: Uri,
@@ -521,47 +576,16 @@ object PhotoStorageManager {
         filePath: String?,
         fallbackConfig: WatermarkConfig
     ): EditablePhotoContext? {
-        val safeKey = sanitizeCacheKey(displayName)
-        val cacheDir = File(context.filesDir, SOURCE_CACHE_DIR)
-        val cleanImgFile = File(cacheDir, "$safeKey.jpg")
-        val cleanMetaFile = File(cacheDir, "$safeKey.json")
-
         val sourceExif = readSourcePhotoExif(context, photoUri, filePath)
         val existingRecord = loadHistoryRecordByName(context, displayName)
 
-        if (cleanImgFile.exists() && cleanMetaFile.exists()) {
-            val cachedBitmap = decodeAndOrientTempCapture(
-                tempFile = cleanImgFile,
-                isFrontCamera = false,
-                preset = ResolutionPreset.MAX
-            )
-            val parsedMeta = runCatching { JSONObject(cleanMetaFile.readText()) }.getOrNull()
-            if (cachedBitmap != null && parsedMeta != null) {
-                val gps = jsonToGps(parsedMeta.optJSONObject("gps"))
-                val cfg = jsonToConfig(parsedMeta.optJSONObject("config"), fallbackConfig)
-                val storedWeather = parsedMeta.optJSONObject("weather")?.let {
-                    OpenMeteoWeatherProvider.jsonToWeather(it)
-                }
-                val storedDisplayMillis = parsedMeta.optLong("displayMillis", System.currentTimeMillis())
-                val storedCaptureMillis = parsedMeta.optLong(
-                    "originalCaptureMillis",
-                    existingRecord?.originalCaptureMillis ?: sourceExif.dateTimeMillis ?: storedDisplayMillis
-                )
-                return EditablePhotoContext(
-                    sourceBitmap = cachedBitmap,
-                    gps = gps,
-                    config = cfg,
-                    originalDisplayMillis = storedDisplayMillis,
-                    originalCaptureMillis = storedCaptureMillis,
-                    originalSourceName = displayName,
-                    hasCleanOriginal = true,
-                    sourceExif = sourceExif,
-                    cameraMake = sourceExif.make,
-                    cameraModel = sourceExif.model,
-                    weather = storedWeather
-                )
-            }
-        }
+        loadCachedCleanOriginalContext(
+            context = context,
+            displayName = displayName,
+            fallbackConfig = fallbackConfig,
+            preset = ResolutionPreset.MAX,
+            sourceExif = sourceExif
+        )?.let { return it }
 
         val decoded = if (!filePath.isNullOrBlank() && File(filePath).exists()) {
             val f = File(filePath)
@@ -689,27 +713,16 @@ object PhotoStorageManager {
         } else {
             null
         }
-        val cleanBaseForCopy = if (editable.hasCleanOriginal) {
-            editable.sourceBitmap
-        } else {
-            WatermarkRenderer.prepareCleanBaseForReWatermark(
-                source = editable.sourceBitmap,
-                config = updatedConfig,
-                oldGps = editable.gps,
-                captureMillis = normalizedEditedMillis
-            )
-        }
         val watermarked = WatermarkRenderer.renderOntoBitmap(
-            source = cleanBaseForCopy,
+            source = editable.sourceBitmap,
             config = updatedConfig,
             gps = editedGps,
             logoBitmap = logoBitmap,
             captureMillis = normalizedEditedMillis,
-            forceOpaqueBackground = false,
+            forceOpaqueBackground = !editable.hasCleanOriginal,
             replaceExistingWatermark = false,
             mapThumbnailBitmap = mapThumb,
-            weather = resolvedWeather,
-            oldWeatherForRemoval = editable.weather
+            weather = resolvedWeather
         )
 
         val stamp = PhotoMetadataEngine.formatFileStamp(normalizedEditedMillis)
@@ -749,16 +762,18 @@ object PhotoStorageManager {
         )
 
         if (savedUri != null) {
-            persistCleanSourceBackup(
-                context = context,
-                displayName = fileName,
-                cleanSourceBitmap = cleanBaseForCopy,
-                config = updatedConfig,
-                gps = editedGps,
-                displayMillis = normalizedEditedMillis,
-                originalCaptureMillis = editable.originalCaptureMillis,
-                weather = resolvedWeather
-            )
+            if (editable.hasCleanOriginal) {
+                persistCleanSourceBackup(
+                    context = context,
+                    displayName = fileName,
+                    cleanSourceBitmap = editable.sourceBitmap,
+                    config = updatedConfig,
+                    gps = editedGps,
+                    displayMillis = normalizedEditedMillis,
+                    originalCaptureMillis = editable.originalCaptureMillis,
+                    weather = resolvedWeather
+                )
+            }
 
             val historyEntries = mutableListOf<PhotoEditHistoryEntry>()
             val existingSourceRecord = loadHistoryRecordByName(context, editable.originalSourceName)
@@ -828,10 +843,7 @@ object PhotoStorageManager {
             )
             persistPhotoMetadataRecord(context, record)
         }
-        if (cleanBaseForCopy != editable.sourceBitmap && !cleanBaseForCopy.isRecycled) {
-            cleanBaseForCopy.recycle()
-        }
-        if (watermarked != editable.sourceBitmap && watermarked != cleanBaseForCopy && !watermarked.isRecycled) {
+        if (watermarked != editable.sourceBitmap && !watermarked.isRecycled) {
             watermarked.recycle()
         }
 

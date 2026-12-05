@@ -595,14 +595,19 @@ object GpsCamPremiumRenderer {
         measured: MeasuredPremiumLayout,
         config: WatermarkConfig,
         gps: GpsSnapshot,
-        mapThumbnailBitmap: Bitmap?
+        mapThumbnailBitmap: Bitmap?,
+        forceOpaqueBackground: Boolean = false
     ) {
         val unit = measured.unit
         val cardRect = measured.cardRect
         val cr = measured.cornerRadius
 
         // 1. Translucent black glass card + subtle bottom blue glow inside rounded card clip
-        val alphaInt = ((config.watermarkOpacity.coerceIn(30, 95) / 100f) * 255f).toInt().coerceIn(95, 245)
+        val alphaInt = if (forceOpaqueBackground) {
+            246
+        } else {
+            ((config.watermarkOpacity.coerceIn(30, 95) / 100f) * 255f).toInt().coerceIn(95, 245)
+        }
         canvas.save()
         val cardClip = Path().apply { addRoundRect(cardRect, cr, cr, Path.Direction.CW) }
         canvas.clipPath(cardClip)
