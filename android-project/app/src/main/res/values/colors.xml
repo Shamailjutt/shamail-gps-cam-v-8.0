@@ -28,4 +28,10 @@
 
     <color name="white">#FFFFFF</color>
     <color name="black">#000000</color>
+
+    <!-- Camera Screen Commercial Minimalist Palette -->
+    <color name="camera_black_bar">#000000</color>
+    <color name="camera_panel_scrim">#B3000000</color>
+    <color name="camera_cyan_accent">#22D3EE</color>
+    <color name="camera_white_border">#33FFFFFF</color>
 </resources>

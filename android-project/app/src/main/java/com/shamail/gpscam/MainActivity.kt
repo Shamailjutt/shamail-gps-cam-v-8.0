@@ -4,12 +4,13 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.content.res.ColorStateList
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -54,7 +55,9 @@ import com.shamail.gpscam.data.AppPreferences
 import com.shamail.gpscam.data.AuthManager
 import com.shamail.gpscam.data.CoordFormat
 import com.shamail.gpscam.data.GpsSnapshot
+import com.shamail.gpscam.data.LocationSource
 import com.shamail.gpscam.data.ResolutionPreset
+import com.shamail.gpscam.data.SavedLocationDatabase
 import com.shamail.gpscam.data.TimestampMode
 import com.shamail.gpscam.data.VideoGpsKeyframe
 import com.shamail.gpscam.data.WatermarkConfig
@@ -84,6 +87,7 @@ class MainActivity : AppCompatActivity() {
 
     private var watermarkConfig = WatermarkConfig()
     private var gpsSnapshot = GpsSnapshot()
+    private var hasManualCameraLocationOverride: Boolean = false
     private var latestWeatherSnapshot: WeatherSnapshot? = null
     private var cachedLogoBitmap: Bitmap? = null
 
@@ -146,6 +150,45 @@ class MainActivity : AppCompatActivity() {
         refreshGalleryBadge()
     }
 
+    private val cameraLocationPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK && result.data != null) {
+            val data = result.data ?: return@registerForActivityResult
+            val title = data.getStringExtra("picked_title").orEmpty()
+            val address = data.getStringExtra("picked_address").orEmpty()
+            val lat = data.getDoubleExtra("picked_lat", gpsSnapshot.latitude)
+            val lon = data.getDoubleExtra("picked_lon", gpsSnapshot.longitude)
+            val wasBookmark = data.getBooleanExtra("picked_was_saved_bookmark", false)
+
+            hasManualCameraLocationOverride = true
+            latestWeatherSnapshot = null
+            gpsSnapshot = gpsSnapshot.copy(
+                hasFix = true,
+                latitude = lat,
+                longitude = lon,
+                accuracyMeters = 0f,
+                altitudeMeters = 0.0,
+                hasAltitude = false,
+                isMslAltitude = false,
+                city = title,
+                district = "",
+                province = "",
+                country = "",
+                streetAddress = address,
+                isOfflineAddress = false,
+                locationSource = if (wasBookmark) LocationSource.SAVED_LOCATION else LocationSource.MANUAL_MAP
+            )
+            maybeFetchPremiumWeatherAsync(gpsSnapshot)
+            refreshWatermarkAndHeader()
+            Toast.makeText(
+                this,
+                "Location set: ${gpsSnapshot.buildLocationHeadline()}",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -187,6 +230,10 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.BLACK
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.BLACK
         applySystemBarInsets()
 
         prefs = AppPreferences(this)
@@ -204,12 +251,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         locationHelper = LocationHelper(this, lifecycleScope) { updatedGps ->
-            gpsSnapshot = updatedGps
-            if (isRecordingVideo && updatedGps.hasFix) {
+            if (!hasManualCameraLocationOverride) {
+                gpsSnapshot = updatedGps
+            }
+            if (isRecordingVideo && updatedGps.hasFix && !hasManualCameraLocationOverride) {
                 val offsetMs = (SystemClock.elapsedRealtime() - recordingStartElapsedMs).coerceAtLeast(0L)
                 appendRecordingGpsKeyframe(offsetMs, updatedGps.copy())
             }
-            maybeFetchPremiumWeatherAsync(updatedGps)
+            maybeFetchPremiumWeatherAsync(gpsSnapshot)
             refreshWatermarkAndHeader()
         }
 
@@ -305,9 +354,49 @@ class MainActivity : AppCompatActivity() {
             postCaptureEditLauncher.launch(galleryGpsIntent)
         }
 
+        binding.btnTopGallery.setOnClickListener {
+            if (isRecordingVideo) return@setOnClickListener
+            startActivity(Intent(this, GalleryActivity::class.java))
+        }
+
+        binding.btnTopGps.setOnClickListener {
+            if (hasLocationPermission()) {
+                hasManualCameraLocationOverride = false
+                gpsSearchStartedElapsedMs = SystemClock.elapsedRealtime()
+                locationHelper.startUpdates()
+                refreshWatermarkAndHeader()
+            } else {
+                requestRequiredPermissions()
+            }
+            Toast.makeText(this, binding.tvGpsStateHeadline.text, Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnTopMode.setOnClickListener {
+            if (isRecordingVideo || isCapturingPhoto || isProcessingVideo) return@setOnClickListener
+            switchCaptureMode(!isVideoMode)
+        }
+
+        binding.btnTopSwitchCamera.setOnClickListener {
+            if (isRecordingVideo) return@setOnClickListener
+            switchFrontRearCamera()
+        }
+
+        binding.btnTopSettings.setOnClickListener {
+            if (AuthManager.isAdmin(this)) {
+                startActivity(Intent(this, SettingsActivity::class.java))
+            } else {
+                startActivity(Intent(this, SettingsLoginActivity::class.java))
+            }
+        }
+
         binding.btnTimestampMode.setOnClickListener {
             if (!AuthManager.isAdmin(this)) return@setOnClickListener
             openDateTimeEditor()
+        }
+
+        binding.btnBottomLocation.setOnClickListener {
+            if (!AuthManager.isAdmin(this)) return@setOnClickListener
+            openCameraLocationOptions()
         }
 
         binding.watermarkPreview.setOnClickListener {
@@ -429,6 +518,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnGalleryGps.isEnabled = isAdmin
         binding.btnTimestampMode.visibility = if (isAdmin) View.VISIBLE else View.GONE
         binding.btnTimestampMode.isEnabled = isAdmin
+        binding.btnBottomLocation.visibility = if (isAdmin) View.VISIBLE else View.GONE
+        binding.btnBottomLocation.isEnabled = isAdmin
         binding.btnSettings.visibility = if (isAdmin) View.VISIBLE else View.GONE
         binding.btnSettings.isEnabled = isAdmin
         binding.watermarkPreview.isClickable = isAdmin
@@ -589,6 +680,79 @@ class MainActivity : AppCompatActivity() {
         sheet.show(supportFragmentManager, "DateTimeEditorSheet")
     }
 
+    private fun openCameraLocationOptions() {
+        if (!AuthManager.isAdmin(this)) return
+        val options = arrayOf(
+            "Select Location on Map",
+            "Choose Saved Location",
+            "Use Live Device GPS"
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Camera GPS Location")
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> {
+                        val mapIntent = Intent(this, LocationMapPickerActivity::class.java).apply {
+                            putExtra("initial_lat", gpsSnapshot.latitude)
+                            putExtra("initial_lon", gpsSnapshot.longitude)
+                            putExtra("initial_title", gpsSnapshot.buildLocationHeadline())
+                            putExtra("initial_address", gpsSnapshot.streetAddress)
+                        }
+                        cameraLocationPickerLauncher.launch(mapIntent)
+                    }
+                    1 -> {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            val items = SavedLocationDatabase.getInstance(this@MainActivity)
+                                .savedLocationDao()
+                                .getAll()
+                            withContext(Dispatchers.Main) {
+                                if (items.isEmpty()) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "No saved locations yet. Use Select on Map to save bookmarks.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@withContext
+                                }
+                                val labels = items.map { "${it.label} — ${it.locationTitle}" }.toTypedArray()
+                                MaterialAlertDialogBuilder(this@MainActivity)
+                                    .setTitle("Select Saved Location")
+                                    .setItems(labels) { _, pickedIdx ->
+                                        val picked = items[pickedIdx]
+                                        hasManualCameraLocationOverride = true
+                                        latestWeatherSnapshot = null
+                                        gpsSnapshot = picked.toGpsSnapshot()
+                                        maybeFetchPremiumWeatherAsync(gpsSnapshot)
+                                        refreshWatermarkAndHeader()
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Location set: ${picked.locationTitle}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            }
+                        }
+                    }
+                    else -> {
+                        hasManualCameraLocationOverride = false
+                        latestWeatherSnapshot = null
+                        if (hasLocationPermission()) {
+                            gpsSearchStartedElapsedMs = SystemClock.elapsedRealtime()
+                            locationHelper.startUpdates()
+                            refreshWatermarkAndHeader()
+                            Toast.makeText(this, "Switched to live device GPS", Toast.LENGTH_SHORT).show()
+                        } else {
+                            requestRequiredPermissions()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun checkAndRequestRuntimePermissions() {
         if (hasCameraPermission() && hasLocationPermission()) {
             binding.permissionOverlay.visibility = View.GONE
@@ -659,11 +823,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateModeToggleUi() {
+        val activeTabColor = ContextCompat.getColor(this, R.color.camera_cyan_accent)
+        val inactiveTabColor = ContextCompat.getColor(this, R.color.white)
         if (isVideoMode) {
             binding.tvModePhoto.background = null
-            binding.tvModePhoto.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            binding.tvModeVideo.setBackgroundResource(R.drawable.bg_mode_tab_active)
-            binding.tvModeVideo.setTextColor(ContextCompat.getColor(this, R.color.ice_blue_on_primary))
+            binding.tvModePhoto.setTextColor(inactiveTabColor)
+            binding.tvModeVideo.setBackgroundResource(R.drawable.bg_camera_mode_tab_active)
+            binding.tvModeVideo.setTextColor(activeTabColor)
+            binding.btnTopMode.imageTintList = ColorStateList.valueOf(activeTabColor)
             binding.btnCapture.contentDescription = if (isRecordingVideo) "Stop Video Recording" else "Record GPS Video"
             binding.viewShutterInner.setBackgroundResource(
                 if (isRecordingVideo) R.drawable.bg_shutter_inner_video_recording
@@ -671,9 +838,10 @@ class MainActivity : AppCompatActivity() {
             )
         } else {
             binding.tvModeVideo.background = null
-            binding.tvModeVideo.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            binding.tvModePhoto.setBackgroundResource(R.drawable.bg_mode_tab_active)
-            binding.tvModePhoto.setTextColor(ContextCompat.getColor(this, R.color.ice_blue_on_primary))
+            binding.tvModeVideo.setTextColor(inactiveTabColor)
+            binding.tvModePhoto.setBackgroundResource(R.drawable.bg_camera_mode_tab_active)
+            binding.tvModePhoto.setTextColor(activeTabColor)
+            binding.btnTopMode.imageTintList = ColorStateList.valueOf(inactiveTabColor)
             binding.btnCapture.contentDescription = "Capture GPS Photo"
             binding.viewShutterInner.setBackgroundResource(R.drawable.bg_shutter_inner)
         }
@@ -940,8 +1108,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnZoomIn.alpha = if (zoomRatio >= maxZoomRatio - 0.02f) 0.45f else 1.0f
 
         val closest = zoomPresetViews.minByOrNull { kotlin.math.abs(it.first - zoomRatio) }
-        val activeColor = ContextCompat.getColor(this, R.color.ice_blue_on_primary)
-        val inactiveColor = ContextCompat.getColor(this, R.color.text_secondary)
+        val activeColor = ContextCompat.getColor(this, R.color.black)
+        val inactiveColor = ContextCompat.getColor(this, R.color.white)
         zoomPresetViews.forEach { (preset, view) ->
             val isSelected = closest != null &&
                 kotlin.math.abs(closest.first - preset) < 0.01f &&
@@ -1322,8 +1490,11 @@ class MainActivity : AppCompatActivity() {
                     binding.llRecTimer.visibility = View.VISIBLE
                     binding.tvModePhoto.isEnabled = false
                     binding.tvModeVideo.isEnabled = false
+                    binding.btnTopMode.isEnabled = false
                     binding.btnSwitchCamera.isEnabled = false
+                    binding.btnTopSwitchCamera.isEnabled = false
                     binding.btnGallery.isEnabled = false
+                    binding.btnTopGallery.isEnabled = false
                     binding.btnCapture.isEnabled = true
                     updateModeToggleUi()
                     clockHandler.post(recTimerRunnable)
@@ -1336,8 +1507,11 @@ class MainActivity : AppCompatActivity() {
                     binding.llRecTimer.visibility = View.GONE
                     binding.tvModePhoto.isEnabled = true
                     binding.tvModeVideo.isEnabled = true
+                    binding.btnTopMode.isEnabled = true
                     binding.btnSwitchCamera.isEnabled = true
+                    binding.btnTopSwitchCamera.isEnabled = true
                     binding.btnGallery.isEnabled = true
+                    binding.btnTopGallery.isEnabled = true
                     binding.btnCapture.isEnabled = true
                     updateModeToggleUi()
 
